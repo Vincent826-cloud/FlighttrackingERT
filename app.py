@@ -129,14 +129,10 @@ _world = {"at": 0, "ac": [], "block": 0, "error": None}
 _world_lock = threading.Lock()
 
 
-_user = threading.local()  # OpenSky sign-in sent by this visitor's browser, never saved
 _tokens = {}
 
 
 def opensky_creds():
-    own = getattr(_user, "creds", None)
-    if own:
-        return own
     i, k = os.environ.get("OPENSKY_CLIENT_ID"), os.environ.get("OPENSKY_CLIENT_SECRET")
     path = os.path.join(HERE, "credentials.json")
     if not (i and k) and os.path.exists(path):
@@ -383,7 +379,7 @@ def military():
 
 def opensky_history(path):
     if not opensky_creds():
-        raise Upstream(400, "Needs a free OpenSky account: set OPENSKY_CLIENT_ID and OPENSKY_CLIENT_SECRET in Render > Environment.")
+        raise Upstream(400, "Flight history is not available on this site yet.")
     try:
         return fetch_json("https://opensky-network.org/api/" + path, ttl=3600, headers=opensky_headers(), timeout=40)
     except Upstream as e:
@@ -443,14 +439,6 @@ def route_v2(path, q):
         return {"airlines": lookup("airline", codes)}
     if path == "/api/navaids":
         return {"navaids": navaids(bbox_arg(q))}
-    if path == "/api/opensky/check":
-        if not getattr(_user, "creds", None):
-            raise ValueError("creds")
-        try:
-            opensky_headers()
-        except Upstream as e:
-            return {"ok": False, "error": "OpenSky rejected these credentials (HTTP %s)" % e.code if e.code in (400, 401) else str(e)}
-        return {"ok": True}
     if path == "/api/mil":
         return military()
     if path == "/api/route":
@@ -653,8 +641,6 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         u = urllib.parse.urlparse(self.path)
         q = dict(urllib.parse.parse_qsl(u.query))
-        i, k = self.headers.get("X-OSKY-ID"), self.headers.get("X-OSKY-SECRET")
-        _user.creds = (i[:200], k[:200]) if i and k else None
         try:
             if u.path == "/":
                 return self.send(200, PAGE.encode("utf-8"), "text/html; charset=utf-8")
@@ -800,6 +786,19 @@ body.credits .leaflet-bottom{bottom:78px}
 .wxm{display:inline-block;white-space:nowrap;background:#000c;color:#fff;border:2px solid;border-radius:999px;padding:1px 7px;font-size:11px;font-weight:700}
 .alogo{width:54px;height:26px;object-fit:contain;background:#fff;border-radius:6px;padding:2px;flex:0 0 auto}
 .actions{position:sticky;bottom:0;display:flex;gap:4px;padding:8px;background:#04100a;border-top:1px solid var(--edge)}.actions button{flex:1;margin:0!important;padding:9px 2px;font-size:12px}
+#panel.flight{background:#06110b}#panel.flight h3{margin:0;padding:10px 14px;font-size:13px;color:#06110b;background:#37e28a}
+.fhead{display:flex;align-items:center;gap:10px;padding:10px 12px;background:#0b1c13;position:sticky;top:0;z-index:3}.fhead>button{font-size:20px;padding:2px 10px;background:transparent;border:0}
+.fhead>div{flex:1;min-width:0}.fhead b{font-size:22px;color:#6dffb0;margin-right:6px}.fhead em{font-style:normal;font-size:11px;font-weight:700;background:#dfe8e3;color:#12201a;border-radius:5px;padding:2px 6px;margin-right:4px;vertical-align:3px}.fhead em.t{background:#14634a;color:#d8fff0}.fhead span{display:block;font-size:14px}
+.fphoto{display:block;position:relative}.fphoto img{width:100%;display:block;aspect-ratio:16/9;object-fit:cover}.fphoto span{position:absolute;left:8px;bottom:8px;background:#000a;color:#fff;border-radius:6px;padding:2px 8px;font-size:11px}
+.froute{display:flex;align-items:center;text-align:center;padding:12px 8px}.froute>div{flex:1;min-width:0;cursor:pointer}.froute b{display:block;font-size:42px;line-height:1.1}.froute span{display:block;font-size:13px;text-transform:uppercase}.froute small{color:#8fb3a0;font-size:11px}.froute i{width:46px;height:46px;border-radius:50%;background:#12301f;color:#f2d45c;padding:9px}.froute svg,.fprog svg{width:100%;height:100%;display:block}
+.ftimes{display:grid;grid-template-columns:1fr 1fr;gap:2px}.ftimes div{display:flex;justify-content:space-between;align-items:center;background:#0f2418;padding:10px 12px}.ftimes small{font-size:11px;text-transform:uppercase;color:#8fb3a0}.ftimes b{font-size:16px;white-space:nowrap}.ftimes div{gap:4px}.ftimes b.live::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:#37e28a;margin-right:6px;vertical-align:2px}
+.fprog{padding:18px 14px 8px}.fprog .track{height:5px;border-radius:3px;background:#274235;position:relative;margin:0 12px}.fprog .track i{display:block;height:100%;border-radius:3px;background:#f2d45c}.fprog .track span{position:absolute;top:-10px;width:26px;height:26px;margin-left:-13px;color:#fff}.fprog .ends{display:flex;justify-content:space-between;gap:8px;font-size:12px;margin-top:14px}.fprog p,.fsec.none{font-size:11px;color:#8fb3a0;margin:8px 0 0}.fsec.none{padding:12px 14px;margin:0}
+.fgrid{display:grid;grid-template-columns:1fr 1fr;gap:14px 10px;padding:12px 14px}.fgrid div{min-width:0;overflow-wrap:anywhere}.fgrid .w{grid-column:1/-1}.fgrid small{display:block;font-size:11px;text-transform:uppercase;color:#8fb3a0}.fgrid b{font-size:15px}
+.fbtns{display:flex;flex-wrap:wrap;gap:6px;padding:0 14px 12px}.fbtns button{flex:1}
+#panel .actions{padding:4px;gap:2px}#panel .actions button{display:flex;flex-direction:column;align-items:center;gap:2px;font-size:10px;background:transparent;border:0;color:#e8f5ee;padding:6px 0}#panel .actions button.on{background:rgba(55,226,138,.2);color:#6dffb0}.actions svg{width:22px;height:22px}
+#panel.mini .full,#panel.mini .fphoto,#panel.mini .fsec.none,#panel.mini .fprog p{display:none}
+#side{z-index:1006!important}#toast{z-index:1007!important}
+@media(max-width:700px){#panel.flight{top:0!important;left:0;right:0;bottom:0;height:auto;border-radius:0;z-index:1004!important}#panel.flight.mini{top:auto!important;left:10px;right:10px;bottom:82px;max-height:48%;border-radius:18px}}
 .hide{display:none!important}
 </style></head><body>
 <div id="map"></div><canvas id="sky"></canvas>
@@ -810,7 +809,7 @@ body.credits .leaflet-bottom{bottom:78px}
 </div>
 <nav id="dock"><button id="bLayers" class="fab" aria-label="Settings"><svg viewBox="0 0 48 48" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="3.2" stroke-linejoin="round"><path d="M21 5h6l1 6 4 2 5-4 4 4-4 5 2 4 6 1v6l-6 1-2 4 4 5-4 4-5-4-4 2-1 6h-6l-1-6-4-2-5 4-4-4 4-5-2-4-6-1v-6l6-1 2-4-4-5 4-4 5 4 4-2z"/><circle cx="24" cy="26" r="6"/></g></svg><span>Settings</span></button><button id="bWeather" class="fab" aria-label="Weather"><svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="31" cy="16" r="8" fill="#ffd23f"/><path d="M13 39a9 9 0 0 1 1-18 12 12 0 0 1 22 4 7 7 0 0 1-1 14z" fill="#8fd6ff" stroke="#fff" stroke-width="2"/><path d="M17 42l-2 4M26 42l-2 4M35 42l-2 4" stroke="#4db8ff" stroke-width="3" stroke-linecap="round"/></svg><span>Weather</span></button><button id="bFilter" class="fab" aria-label="Filters"><svg viewBox="0 0 48 48" aria-hidden="true"><defs><linearGradient id="gC" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff3b0"/><stop offset=".5" stop-color="#ffc928"/><stop offset="1" stop-color="#c67c00"/></linearGradient></defs><circle cx="24" cy="24" r="21" fill="url(#gC)"/><circle cx="24" cy="24" r="16" fill="none" stroke="#8a5600" stroke-width="1.6" opacity=".65"/><path d="M14 16h20l-7.5 9v8l-5 3V25z" fill="#5b3800"/><path d="M10 18a15 15 0 0 1 9-9" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" opacity=".8"/></svg><span>Filters</span></button><button id="bAr" class="fab" aria-label="AR"><svg viewBox="0 0 48 48" aria-hidden="true"><defs><linearGradient id="gA" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5ee7ff"/><stop offset=".55" stop-color="#5b7cff"/><stop offset="1" stop-color="#b45cff"/></linearGradient></defs><path d="M6 16a5 5 0 0 1 5-5h5l3-4h10l3 4h5a5 5 0 0 1 5 5v19a5 5 0 0 1-5 5H11a5 5 0 0 1-5-5z" fill="url(#gA)"/><circle cx="24" cy="26" r="11" fill="#0d1526" stroke="#fff" stroke-width="2"/><path d="M24 18.5c1 0 1.5 1.2 1.5 2.5v3l6.5 4v2l-6.5-2v3.5l2 1.5v1.5l-3.5-1-3.500 1V33l2-1.500V28L16 30v-2l6.500-4v-3c0-1.300.5-2.500 1.500-2.500z" fill="#ffcc00"/><circle cx="37" cy="17" r="2.200" fill="#fff"/></svg><span>AR</span></button><button id="bAirlines" class="fab" aria-label="Airlines"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 4c2 0 3 3 3 6v8l17 10v4l-17-5v9l6 5v3l-9-2-9 2v-3l6-5v-9L4 32v-4l17-10v-8c0-3 1-6 3-6z" fill="currentColor"/></svg><span>Airlines</span></button><button id="b3d" class="fab" aria-label="3D"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 5 41 14.500v19L24 43 7 33.500v-19ZM7 14.500 24 24l17-9.500M24 24v19" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>3D</span></button><button id="bAlerts" class="fab" aria-label="Alerts"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M12 33V21a12 12 0 0 1 24 0v12l4 4H8zM20 42h8" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Alerts</span></button><button id="bPlay" class="fab" aria-label="Replay"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M10 24a15 15 0 1 0 5-11M14 6v8h8M21 18l10 6-10 6z" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Replay</span></button><button id="bMe" class="fab" aria-label="Locate"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 4v8M24 36v8M4 24h8M36 24h8M24 12a12 12 0 1 0 0 24 12 12 0 1 0 0-24M24 22v4M22 24h4" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Locate</span></button></nav>
 <div id="layers" class="box sheet hide">
- <div class="tabs"><button data-tab="map" class="on">Map</button><button data-tab="data">Visibility</button><button data-tab="acct">Account</button></div>
+ <div class="tabs"><button data-tab="map" class="on">Map</button><button data-tab="data">Visibility</button></div>
  <div data-pane="map">
   <h4>Map type</h4><div id="types"><button data-map="hybrid"><i class="t-hybrid"></i>Hybrid</button><button data-map="satellite"><i class="t-satellite"></i>Satellite</button><button data-map="normal"><i class="t-normal"></i>Normal</button><button data-map="terrain"><i class="t-terrain"></i>Terrain</button><button data-map="silver"><i class="t-silver"></i>Silver</button><button data-map="dark"><i class="t-dark"></i>Dark</button><button data-map="aubergine"><i class="t-aubergine"></i>Night blue</button><button data-map="plain"><i class="t-plain"></i>Plain</button><button data-map="bw"><i class="t-bw"></i>Black & white</button></div>
   <button data-map="google" class="wide">Google hybrid (needs your API key)</button>
@@ -819,11 +818,6 @@ body.credits .leaflet-bottom{bottom:78px}
  </div>
  <div data-pane="data" class="hide"><h4>Position sources</h4><div id="srcs"><label class="check"><input type="checkbox" value="adsb" checked> ADS-B</label><label class="check"><input type="checkbox" value="mlat" checked> MLAT</label><label class="check"><input type="checkbox" value="adsc" checked> ADS-C (satellite link)</label><label class="check"><input type="checkbox" value="tisb" checked> TIS-B / ADS-R</label><label class="check"><input type="checkbox" value="other" checked> Other</label></div>
   <h4>Connection</h4><div id="conn" class="cred" style="padding:0">Connecting…</div></div>
- <div data-pane="acct" class="hide"><h4>OpenSky sign in</h4><div id="oskyForm"><input id="oskyId" placeholder="API client ID" autocomplete="off"><input id="oskySecret" type="password" placeholder="API client secret" autocomplete="off"><button id="oskyIn" class="on wide">Sign in</button></div>
-  <div id="oskyMsg" class="cred" style="padding:4px 0"></div><button id="oskyOut" class="wide hide">Sign out</button>
-  <p><a href="https://opensky-network.org/" target="_blank" rel="noopener">Create an OpenSky account and API client ↗</a></p><div class="cred" style="padding:0">Used for flight history and yesterday boards. Saved on this device only.</div>
-  <h4>Google Maps API key</h4><input id="gKey" type="password" placeholder="Paste your own key" autocomplete="off"><button id="gSave" class="wide">Save and use Google map</button>
-  <p><a href="https://console.cloud.google.com/google/maps-apis" target="_blank" rel="noopener">Get a key in Google Cloud ↗</a></p></div>
 </div>
 <div id="weather" class="box sheet hide"><h4>Weather layers</h4><button id="bMetar" class="wx"><b>Airport weather</b><small>Temperature and flight category at airports</small></button><button id="bRain" class="wx"><b>Rain radar</b><small>Precipitation, where radar coverage exists</small></button><button id="bRadarUS" class="wx"><b>US radar</b><small>High-detail radar over the continental US</small></button><button id="bClouds" class="wx"><b>Clouds</b><small>Satellite infrared: Asia-Pacific and Americas</small></button><button id="bSig" class="wx"><b>SIGMET & turbulence</b><small>Hazard areas and pilot turbulence reports</small></button><button id="bVolcano" class="wx"><b>Volcanic ash</b><small>Ash advisories, shown only when active</small></button></div>
 <div id="airlines" class="box sheet hide"><h4>Airlines</h4><div class="chips"><button id="bIcons">Airline icons</button><button id="bCall">Airline callsign</button><button id="bCountry">Airline country</button></div><h4>In view <button id="alAll">Show all</button></h4><div id="alList"></div></div>
@@ -856,7 +850,7 @@ const $=id=>document.getElementById(id);
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const val=(v,u="")=>v===null||v===undefined||v===""?"—":esc(v)+u;
 const store={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
-async function api(u){const h={};try{const i=localStorage.getItem("oskyId"),k=localStorage.getItem("oskySecret");if(i&&k&&/\/api\/(flights|track|trail|board)/.test(u)){h["X-OSKY-ID"]=i;h["X-OSKY-SECRET"]=k}}catch(e){}const r=await fetch(u,{headers:h});const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);return j}
+async function api(u){const r=await fetch(u);const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);return j}
 const now=()=>Date.now()/1000;
 /* keep panels below the top bar */
 new ResizeObserver(()=>{const y=$("top").offsetHeight+18;for(const id of["results","panel"])$(id).style.top=(id==="panel"&&innerWidth<=700)?"auto":y+"px"}).observe($("top"));
@@ -898,8 +892,8 @@ $("region").onchange=e=>{if(e.target.value){const[a,b,z]=e.target.value.split(",
 
 /* ---------- aircraft icons (original drawings, pointing up, 64x64) ---------- */
 const SHAPES={
- jet:"M32 2C34.5 2 36 6 36 11V23L61 38V43L36 35.5V49L44 55V59L33.5 56.5L32 62L30.5 56.5L20 59V55L28 49V35.5L3 43V38L28 23V11C28 6 29.5 2 32 2Z",
- heavy:"M32 1C35 1 36.5 5 36.5 10V22L43 26V22H46V28L51 31V27H54V33L63 39V44L36.5 36V49L46 56V60L34 57L32 63L30 57L18 60V56L27.5 49V36L1 44V39L10 33V27H13V31L18 28V22H21V26L27.5 22V10C27.5 5 29 1 32 1Z",
+ jet:"M32 2C34.6 2 36 5.5 36 10V23L41 26.2V23.5C41 22 45 22 45 23.5V28.8L60 38.5C61.2 39.3 61.5 40.2 61.5 41.5V43.5L36 36.5L35.4 49L43 54.8V58L33.6 55.6L32 60L30.4 55.6L21 58V54.8L28.6 49L28 36.5L2.5 43.5V41.5C2.5 40.2 2.8 39.3 4 38.5L19 28.8V23.5C19 22 23 22 23 23.5V26.2L28 23V10C28 5.5 29.4 2 32 2Z",
+ heavy:"M32 1C35 1 36.5 5 36.5 10V22L42 25.5V22.5C42 21 46 21 46 22.5V28L50 30.6V28C50 26.5 54 26.5 54 28V33.2L62 38.4C63 39 63.2 40 63.2 41V44L36.5 35.5L36 48.5L45 55V59L33.8 56.2L32 62L30.2 56.2L19 59V55L28 48.5L27.5 35.5L.8 44V41C.8 40 1 39 2 38.4L10 33.2V28C10 26.5 14 26.5 14 28V30.6L18 28V22.5C18 21 22 21 22 22.5V25.5L27.5 22V10C27.5 5 29 1 32 1Z",
  biz:"M32 3C34 3 35 8 35 13V28L57 39V43L35 38V42L40 41V51L35 50V53L43 58V61L33 59L32 62L31 59L21 61V58L29 53V50L24 51V41L29 42V38L7 43V39L29 28V13C29 8 30 3 32 3Z",
  prop:"M30 8H34L35 14H43V16H35.5L35 23H61V31L35 33L33.5 50L42 53V57H33L32 60L31 57H22V53L30.5 50L29 33L3 31V23H29L28.5 16H21V14H29Z",
  heli:"M9 11L12 8L32 28L52 8L55 11L35 31L38 34C39 38 37 42 34 43L33 55H39V58H25V55H31L30 43C27 42 25 38 26 34L29 31ZM26 36L9 53L12 56L29 39ZM38 36L35 39L52 56L55 53Z",
@@ -986,7 +980,7 @@ function draw(){
 function drawPlane(a,p,scale,isSel,z){
   const[k,m]=kind(a),s=Math.max(scale*m,isSel?.42:0);
   ctx.save();ctx.translate(p.x,p.y);ctx.rotate((a.trk||0)*Math.PI/180);ctx.scale(s,s);ctx.translate(-32,-32);
-  const color=isSel?"#ff2d2d":a.ground?"#b9c0cc":["7500","7600","7700"].includes(a.sq)?"#ff7a00":"#ffc400";
+  const color=isSel?"#ff2d2d":a.ground?"#b9c0cc":["7500","7600","7700"].includes(a.sq)?"#ff7a00":"#f2d45c";
   ctx.drawImage(sprite(k,color),-4,-4,72,72);ctx.restore();
   if(F.tags&&(z>=8||isSel)&&a.cs&&!AL.call){ctx.font="bold 11px system-ui";ctx.lineWidth=3;ctx.strokeStyle="#000c";ctx.fillStyle="#fff";ctx.strokeText(a.cs,p.x+16,p.y+4);ctx.fillText(a.cs,p.x+16,p.y+4)}
   hits.push({x:p.x,y:p.y,r:Math.max(10,32*s*.8),a});
@@ -1023,12 +1017,12 @@ map.on("click",e=>{
   for(const h of hits){const d=Math.hypot(h.x-p.x,h.y-p.y);if(d<=h.r+4){const score=d+(h.ap?8:0);if(score<bd){bd=score;best=h}}}
   if(!best)closePanel();else if(best.a)selectPlane(best.a);else selectAirport(best.ap);
 });
-function closePanel(){rwLayer.clearLayers();selected=null;selAirport=null;route=null;trail=[];follow=false;$("panel").classList.add("hide");history.replaceState(null,""," ");draw()}
+function closePanel(){$("panel").classList.remove("flight","mini");rwLayer.clearLayers();selected=null;selAirport=null;route=null;trail=[];follow=false;$("panel").classList.add("hide");history.replaceState(null,""," ");draw()}
 
 /* ---------- aircraft panel ---------- */
 let detail={},photo=null;
 async function selectPlane(a){
-  $("panel").classList.remove("hide");selected=a.hex;selAirport=null;trail=[];route=null;detail={};photo=null;history.replaceState(null,"","#"+a.hex);
+  $("panel").classList.remove("hide","mini");$("panel").scrollTop=0;selected=a.hex;selAirport=null;trail=[];route=null;detail={};photo=null;history.replaceState(null,"","#"+a.hex);
   renderPlane();draw();const h=a.hex;
   loadPhoto(h,a.reg);
   api("/api/trail?hex="+encodeURIComponent(h)).then(j=>{if(selected===h){trail=j.path;draw()}}).catch(()=>{});
@@ -1051,49 +1045,65 @@ async function loadPhoto(h,reg){
   for(const u of urls){try{const j=await(await fetch(u)).json();const p=j.photos?.[0];
     if(p){if(selected===h){photo={src:p.thumbnail_large.src,link:p.link,by:p.photographer};renderPlane()}return}}catch(e){}}
 }
+const PLANE_SVG='<svg viewBox="0 0 64 64"><path transform="rotate(90 32 32)" d="'+SHAPES.jet+'" fill="currentColor"/></svg>';
+const ico=d=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
+const ICONS={view3d:"M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9",fit:"M6 8a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM18 21a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM6 8c0 6 12 2 12 8",
+ less:"M6 6l6 6 6-6M6 13l6 6 6-6",more:"M6 11l6-6 6 6M6 18l6-6 6 6",follow:"M12 2v4M12 18v4M2 12h4M18 12h4M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z",share:"M6 14.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM18 8a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM18 21a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM8.2 10.8l7.6-4M8.2 13.2l7.6 4"};
 function renderPlane(){
   const a=(playback?playback.ac.find(x=>x.hex===selected):planes.get(selected))||{hex:selected};
-  const ac=detail.aircraft||{},rt=route,reg=a.reg||ac.registration,type=a.type||ac.icao_type;
+  const ac=detail.aircraft||{},rt=route,reg=a.reg||ac.registration,type=a.type||ac.icao_type,code=airlineCode(a);
   const model=a.desc||[ac.manufacturer,ac.type].filter(Boolean).join(" ");
-  const year=parseInt(a.year,10),age=year>1900?`${new Date().getFullYear()-year} years (built ${year})`:null;
-  const flight=rt?.callsign_iata||null,airline=rt?.airline?.name||a.op||ac.registered_owner;
+  const year=parseInt(a.year,10),years=year>1900?new Date().getFullYear()-year:null;
+  const flight=rt?.callsign_iata||null,airline=rt?.airline?.name||airlines.get(code)?.name||a.op||ac.registered_owner;
   let img=photo;if(!img&&/^https:/.test(ac.url_photo_thumbnail||""))img={src:ac.url_photo_thumbnail,link:ac.url_photo,by:"airport-data.com"};
-  let r='<div class="sec">No route information for this flight.</div>';
+  const g=(k,v,wide)=>`<div${wide?' class="w"':""}><small>${k}</small><b>${v}</b></div>`;
+  const clock=t=>new Date(t).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}),hm=m=>`${Math.floor(m/60)}h ${String(m%60).padStart(2,"0")}m`;
+  let r='<div class="fsec none">No route information for this flight.</div>';
   if(rt?.origin&&rt?.destination){
-    const o=rt.origin,d=rt.destination,here=pos(a,now()),fromO=a.lat!==undefined?km([o.latitude,o.longitude],here):0,toD=a.lat!==undefined?km(here,[d.latitude,d.longitude]):0;
+    const o=rt.origin,d=rt.destination,live=a.lat!==undefined,here=live?pos(a,now()):null,fromO=live?km([o.latitude,o.longitude],here):0,toD=live?km(here,[d.latitude,d.longitude]):0;
     const pct=fromO+toD?Math.round(fromO/(fromO+toD)*100):0,eta=a.gs>80&&!a.ground?Math.round(toD/(a.gs*1.852)*60):null;
-    r=`<div class="sec"><div class="route"><div data-ap="${esc(o.icao_code)}"><b>${val(o.iata_code||o.icao_code)}</b>${val(o.municipality)}</div>✈<div data-ap="${esc(d.icao_code)}"><b>${val(d.iata_code||d.icao_code)}</b>${val(d.municipality)}</div></div>
-    <div class="bar"><i style="width:${pct}%"></i></div><div class="grid" style="margin-top:8px"><div><small>Departed (first seen near origin)</small>${trail.length&&km([o.latitude,o.longitude],[trail[0][1],trail[0][2]])<60?new Date(trail[0][0]*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}):"—"}</div><div><small>Estimated arrival (your time)</small>${eta!==null?new Date(Date.now()+eta*6e4).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}):"—"}</div></div><div class="cred" style="padding:6px 0">${Math.round(fromO).toLocaleString()} km flown · ${Math.round(toD).toLocaleString()} km to go${eta!==null?` · about ${Math.floor(eta/60)}h ${eta%60}m left`:""}<br>Route from a community database; it can be wrong for some flights.</div></div>`;
+    const dep=trail.length&&km([o.latitude,o.longitude],[trail[0][1],trail[0][2]])<60?trail[0][0]*1000:null;
+    const end=x=>`<div data-ap="${esc(x.icao_code)}"><b>${val(x.iata_code||x.icao_code)}</b><span>${val(x.municipality)}</span><small>${val(x.country_name)}</small></div>`;
+    r=`<div class="froute">${end(o)}<i>${PLANE_SVG}</i>${end(d)}</div>
+    <div class="ftimes"><div><small>Departed*</small><b>${dep?clock(dep):"—"}</b></div><div><small>Est. arrival</small><b class="${eta!==null?"live":""}">${eta!==null?clock(Date.now()+eta*6e4):"—"}</b></div></div>
+    <div class="fprog"><div class="track"><i style="width:${pct}%"></i><span style="left:${pct}%">${PLANE_SVG}</span></div>
+    <div class="ends"><span>${Math.round(fromO/1.852).toLocaleString()} NM${dep?`, ${hm(Math.max(0,Math.round((Date.now()-dep)/6e4)))} ago`:" flown"}</span><span>${Math.round(toD/1.852).toLocaleString()} NM${eta!==null?`, in ${hm(eta)}`:" to go"}</span></div>
+    <p>Times are in your time zone. *First seen near the origin. Route from a community database; it can be wrong.</p></div>`;
   }
-  const g=(k,v)=>`<div><small>${k}</small>${v}</div>`;
-  $("panel").innerHTML=`<button class="x" data-act="close">✕</button>
-  <div class="head"><b>${val(flight||a.cs||a.hex?.toUpperCase())}</b> <span class="tag" style="background:#34415c">${val(type)}</span><br>${val(airline)}</div>
-  ${img?`<div class="photo"><a href="${esc(img.link)}" target="_blank" rel="noopener"><img src="${esc(img.src)}" alt="Aircraft photo"></a></div><div class="cred">Photo © ${val(img.by)}</div>`:'<div class="sec">No photo found for this aircraft.</div>'}
+  $("panel").classList.add("flight");
+  $("panel").innerHTML=`<div class="fhead"><button data-act="close" aria-label="Close">←</button>
+  <div><b>${val(a.cs||a.hex?.toUpperCase())}</b>${flight?`<em>${esc(flight)}</em>`:""}${type?`<em class="t">${esc(type)}</em>`:""}<span>${val(airline)}</span></div>
+  ${code?`<img class="alogo" src="${logoUrl(code,0)}" data-n="0" alt="${esc(code)}" onerror="logoFail(this)">`:""}</div>
+  ${img?`<a class="fphoto" href="${esc(img.link)}" target="_blank" rel="noopener"><img src="${esc(img.src)}" alt="Aircraft photo"><span>© ${val(img.by)}</span></a>`:'<div class="fsec none">No photo found for this aircraft.</div>'}
   ${r}
-  <div class="sec"><h4>Aircraft details</h4><div class="grid">${g("Registration",val(reg))}${g("Flight number",val(flight))}${g("Callsign",val(a.cs))}${g("Aircraft age",age?esc(age):"Not available")}
-  ${g("Model",val(model))}${g("ICAO type",val(type))}${g("Owner / operator",val(ac.registered_owner||a.op))}${g("Country",val(ac.registered_owner_country_name||a.country))}${g("Airline callsign",val(rt?.airline?.callsign))}${g("Airline country",rt?.airline?`${flag(rt.airline.country_iso)} ${val(rt.airline.country)}`:"—")}${g("ICAO 24-bit hex",val(a.hex?.toUpperCase()))}${g("Squawk",val(a.sq))}</div></div>
-  <div class="sec"><h4>Flight data</h4><div class="grid">${g("Altitude",a.ground?"On ground":val(a.alt?.toLocaleString?.()," ft"))}${g("Ground speed",a.gs!=null?`${Math.round(a.gs)} kt (${Math.round(a.gs*1.852)} km/h)`:"—")}
-  ${g("Vertical speed",val(a.vr!=null?Math.round(a.vr):null," fpm"))}${g("Heading",a.trk!=null?Math.round(a.trk)+"°":"—")}${g("Latitude",val(a.lat?.toFixed(4)))}${g("Longitude",val(a.lon?.toFixed(4)))}
-  ${g("Last signal",a.t?Math.max(0,Math.round((playback?playback.t:now())-a.t))+" s ago":"—")}${g("Source",a.src==="opensky"?"OpenSky":a.src?"ADS-B":"Recorded")}</div></div>
-  <div class="sec"><h4>Mode S data</h4><div class="grid">${g("Wind",a.ws!=null?`${val(a.wd,"°")} / ${val(a.ws," kt")}`:"—")}${g("Outside temp",val(a.oat," °C"))}${g("IAS / TAS",`${val(a.ias)} / ${val(a.tas," kt")}`)}${g("Mach",val(a.mach))}${g("Selected altitude",val(a.nav_altitude_mcp," ft"))}${g("Military",isMil(a)?"Yes":"—")}</div></div>
-  <div class="sec"><button data-act="acars">💬 ACARS</button> <button data-act="hist">📅 30-day history</button> <button data-act="lock">🔔 Lock screen</button></div>
-  <div class="sec"><button data-act="csv">Download trail (CSV)</button>
-  ${detail.errors?.length?`<div class="cred" style="padding:8px 0">⚠ ${esc(detail.errors[0])}</div>`:""}</div>
-  <div class="actions"><button data-act="view3d">3D view</button><button data-act="fit">Route</button><button data-act="follow" class="${follow?"on":""}">Follow</button><button data-act="share">Share</button></div>`;
+  <div class="full">
+  <h3>Aircraft</h3><div class="fgrid">${g(`Aircraft type${type?` (${esc(type)})`:""}`,val(model),1)}${g("Registration",val(reg))}${g("Country of registration",val(ac.registered_owner_country_name||a.country))}
+  ${g("Age",years!==null?`${years} year${years===1?"":"s"}`:"Not available")}${g("Year built",years!==null?year:"Not available")}${g("Owner / operator",val(ac.registered_owner||a.op),1)}</div>
+  <div class="fbtns"><button data-act="hist">📅 Recent flights of ${val(reg||a.hex?.toUpperCase())}</button></div>
+  <h3>Altitude and speed</h3><div class="fgrid">${g("Barometric altitude",a.ground?"On ground":val(a.alt?.toLocaleString?.()," ft"))}${g("Vertical speed",val(a.vr!=null?Math.round(a.vr):null," fpm"))}
+  ${g("Ground speed",a.gs!=null?`${Math.round(a.gs)} kt (${Math.round(a.gs*1.852)} km/h)`:"—")}${g("Heading",a.trk!=null?Math.round(a.trk)+"°":"—")}${g("Selected altitude",val(a.nav_altitude_mcp," ft"))}${g("IAS / TAS",`${val(a.ias)} / ${val(a.tas," kt")}`)}${g("Mach",val(a.mach))}${g("Wind",a.ws!=null?`${val(a.wd,"°")} / ${val(a.ws," kt")}`:"—")}${g("Outside temp",val(a.oat," °C"))}${g("Squawk",val(a.sq))}</div>
+  <h3>Signal</h3><div class="fgrid">${g("Callsign",val(a.cs))}${g("Airline callsign",val(rt?.airline?.callsign))}${g("Airline country",rt?.airline?`${flag(rt.airline.country_iso)} ${val(rt.airline.country)}`:"—")}${g("ICAO 24-bit hex",val(a.hex?.toUpperCase()))}
+  ${g("Latitude",val(a.lat?.toFixed(4)))}${g("Longitude",val(a.lon?.toFixed(4)))}${g("Last signal",a.t?Math.max(0,Math.round((playback?playback.t:now())-a.t))+" s ago":"—")}${g("Source",a.src==="opensky"?"OpenSky":a.src?"ADS-B":"Recorded")}${g("Military",isMil(a)?"Yes":"—")}</div>
+  <div class="fbtns"><button data-act="acars">💬 ACARS</button><button data-act="lock">🔔 Lock screen</button><button data-act="csv">⬇ Trail (CSV)</button></div>
+  ${detail.errors?.length?`<div class="cred">⚠ ${esc(detail.errors[0])}</div>`:""}</div>
+  <div class="actions">${[["view3d","3D view"],["fit","Route"],["less",$("panel").classList.contains("mini")?"More info":"Less info"],["follow","Follow"],["share","Share"]].map(([k,l])=>`<button data-act="${k}" class="${k==="follow"&&follow?"on":""}">${ico(ICONS[k==="less"&&l==="More info"?"more":k])}<span>${l}</span></button>`).join("")}</div>`;
 }
+const mini=v=>$("panel").classList.toggle("mini",v);
 $("panel").onclick=e=>{
   const t=e.target.closest("[data-act],[data-ap],[data-hex]");if(!t)return;
   if(t.dataset.ap){const ap=airports.find(x=>x.id===t.dataset.ap);if(ap){map.setView([ap.lat,ap.lon],10);selectAirport(ap)}return}
   if(t.dataset.hex){const a=planes.get(t.dataset.hex);if(a)selectPlane(a);return}
   const act=t.dataset.act;
+  if(act==="less"){mini(!$("panel").classList.contains("mini"));$("panel").scrollTop=0;renderPlane()}
+  if(["view3d","hist","acars"].includes(act)){mini(true);setTimeout(renderPlane,0)}
   if(act==="view3d"){const a=planes.get(selected);if(a){map.setView([a.lat,a.lon],9);$("b3d").click()}}
-  if(act==="fit"){const a=planes.get(selected),o=route?.origin,d=route?.destination;if(a&&o&&d)map.fitBounds([[o.latitude,o.longitude],[a.lat,a.lon],[d.latitude,d.longitude]],{padding:[40,40]});else toast("No route for this flight.")}
+  if(act==="fit"){const a=planes.get(selected),o=route?.origin,d=route?.destination;if(a&&o&&d){mini(true);renderPlane();map.fitBounds([[o.latitude,o.longitude],[a.lat,a.lon],[d.latitude,d.longitude]],{paddingTopLeft:[40,80],paddingBottomRight:[40,innerWidth<=700?Math.round(innerHeight*.5):40]})}else toast("No route for this flight.")}
   if(act==="acars")showAcars(selected);
   if(act==="hist")historyForm(selected);
   if(act==="lock")trackOnLock(selected);
   if(act==="close")closePanel();
-  if(act==="follow"){follow=!follow;renderPlane()}
-  if(act==="share"){if(navigator.share)navigator.share({title:"FlighttrackingERT",url:location.href}).catch(()=>{});else{navigator.clipboard?.writeText(location.href);t.textContent="Copied"}}
+  if(act==="follow"){follow=!follow;if(follow)mini(true);renderPlane()}
+  if(act==="share"){if(navigator.share)navigator.share({title:"FlighttrackingERT",url:location.href}).catch(()=>{});else{navigator.clipboard?.writeText(location.href);toast("Link copied")}}
   if(act==="csv"){const b=new Blob(["unix_time,lat,lon,alt_ft\n"+trail.map(r=>r.join(",")).join("\n")],{type:"text/csv"}),l=document.createElement("a");l.href=URL.createObjectURL(b);l.download=selected+"_trail.csv";l.click()}
 };
 
@@ -1108,7 +1118,7 @@ function decodeMetar(m){
   ${g("QNH",m.altim!=null?`${Math.round(m.altim)} hPa (${(m.altim*.02953).toFixed(2)} inHg)`:"—")}${g("Clouds",sky)}${g("Weather",val(m.wxString))}${g("Report time",m.obsTime?new Date(m.obsTime*1000).toLocaleString():"—")}</div>`;
 }
 async function selectAirport(ap){
-  selected=null;route=null;trail=[];follow=false;selAirport=ap.id;
+  $("panel").classList.remove("flight","mini");selected=null;route=null;trail=[];follow=false;selAirport=ap.id;
   const p=$("panel");p.classList.remove("hide");
   p.innerHTML=`<button class="x" data-act="close">✕</button><div class="head"><b>${val(ap.iata||ap.id)} / ${esc(ap.id)}</b><br>${esc(ap.name)}<br><small>${val(ap.city)}, ${val(ap.cc)} · elev ${val(ap.elev," ft")}</small></div>
   ${atcHtml(ap)}
@@ -1417,7 +1427,7 @@ function paint3d(){
   if(!viewer)return;const C=Cesium,c=map.getCenter().wrap(),list=[...planes.values()].map(a=>[km([c.lat,c.lng],[a.lat,a.lon]),a]).sort((x,y)=>x[0]-y[0]).slice(0,900);
   viewer.entities.suspendEvents();viewer.entities.removeAll();
   for(const[,a]of list){if(!passes(a))continue;const[la,lo]=pos(a,now()),h=(a.alt||0)*.3048,p=C.Cartesian3.fromDegrees(lo,la,h);
-    viewer.entities.add({id:a.hex,position:p,billboard:{image:icon3d(kind(a)[0],a.hex===selected?"#ff2d2d":"#ffcc00"),scale:.4,rotation:-(a.trk||0)*Math.PI/180,alignedAxis:C.Cartesian3.normalize(C.Cartesian3.cross(C.Cartesian3.cross(p,C.Cartesian3.UNIT_Z,new C.Cartesian3()),p,new C.Cartesian3()),new C.Cartesian3())},
+    viewer.entities.add({id:a.hex,position:p,billboard:{image:icon3d(kind(a)[0],a.hex===selected?"#ff2d2d":"#f2d45c"),scale:.4,rotation:-(a.trk||0)*Math.PI/180,alignedAxis:C.Cartesian3.normalize(C.Cartesian3.cross(C.Cartesian3.cross(p,C.Cartesian3.UNIT_Z,new C.Cartesian3()),p,new C.Cartesian3()),new C.Cartesian3())},
       polyline:{positions:[C.Cartesian3.fromDegrees(lo,la,0),p],width:1,material:C.Color.WHITE.withAlpha(.35)}})}
   viewer.entities.resumeEvents();
 }
@@ -1496,18 +1506,8 @@ const SPRITES={};
 function sprite(k,color){
   const key=k+color;if(SPRITES[key])return SPRITES[key];
   const c=document.createElement("canvas");c.width=c.height=144;const x=c.getContext("2d");x.translate(8,8);x.scale(2,2);
-  x.shadowColor="rgba(0,0,0,.65)";x.shadowBlur=7;x.shadowOffsetY=3;x.fillStyle=color;x.fill(PATHS[k]);x.shadowColor="transparent";
-  x.save();x.clip(PATHS[k]);
-  const g=x.createLinearGradient(0,0,64,0);[[0,"rgba(0,0,0,.35)"],[.36,"rgba(0,0,0,.05)"],[.47,"rgba(255,255,255,.75)"],[.55,"rgba(255,255,255,.1)"],[1,"rgba(0,0,0,.45)"]].forEach(s=>g.addColorStop(...s));
-  x.fillStyle=g;x.fillRect(0,0,64,64);x.restore();
-  x.lineWidth=1.3;x.lineJoin="round";x.strokeStyle="#161200";x.stroke(PATHS[k]);
-  const pod=(px,py,w,h)=>{const e=x.createLinearGradient(px-w,0,px+w,0);e.addColorStop(0,"#555c66");e.addColorStop(.45,"#f1f4f8");e.addColorStop(1,"#3a4049");x.fillStyle=e;x.beginPath();x.ellipse(px,py,w,h,0,0,7);x.fill();x.lineWidth=.8;x.stroke();x.fillStyle="#111";x.beginPath();x.ellipse(px,py-h+1.2,w*.65,1.1,0,0,7);x.fill()};
-  if(k==="jet"){pod(19,29,2.6,5.2);pod(45,29,2.6,5.2)}
-  if(k==="heavy"){pod(11,32,2.2,4.6);pod(20,27,2.4,5);pod(44,27,2.4,5);pod(53,32,2.2,4.6)}
-  if(k==="biz"){pod(25,44,2.4,5);pod(39,44,2.4,5)}
-  if(k==="prop"){x.fillStyle="rgba(230,235,240,.7)";x.beginPath();x.ellipse(32,8,11,1.4,0,0,7);x.fill()}
-  if(k!=="heli"){x.fillStyle="#13233d";x.beginPath();x.moveTo(29.6,10);x.quadraticCurveTo(32,6.2,34.4,10);x.quadraticCurveTo(32,8.8,29.6,10);x.fill()}
-  else{x.fillStyle="#20242b";x.beginPath();x.arc(32,31,2.6,0,7);x.fill()}
+  x.lineJoin="round";x.shadowColor="rgba(0,0,0,.45)";x.shadowBlur=5;x.shadowOffsetY=2;x.fillStyle=color;x.fill(PATHS[k]);x.shadowColor="transparent";
+  x.lineWidth=1.5;x.strokeStyle="#4a3d0a";x.stroke(PATHS[k]);
   return SPRITES[key]=c;
 }
 let towerImg={};
@@ -1551,7 +1551,7 @@ function atcHtml(ap){
 
 /* ---- route lines for all aircraft ---- */
 const routes=new Map(),airlines=new Map();let inView=[],showLines=true;
-const airlineCode=a=>(/^([A-Z]{3})\d/.exec(a.cs||"")||[])[1];
+const airlineCode=a=>a.reg&&a.cs===a.reg.replace(/-/g,"")?undefined:(/^([A-Z]{3})\d/.exec(a.cs||"")||[])[1];
 function routeFor(a){
   const r=routes.get(a.cs);if(!r?.origin||!r.destination)return null;
   const o=[r.origin.latitude,r.origin.longitude],d=[r.destination.latitude,r.destination.longitude],here=[a.lat,a.lon];
@@ -1580,9 +1580,9 @@ function drawAirlines(list){
     const code=airlineCode(a);if(!code)continue;
     const k=Math.floor(p.x/66)+","+Math.floor(p.y/46);if(used.has(k))continue;used.add(k);
     const i=airlines.get(code),y=p.y+22;
-    const img=AL.icons&&logo(i?.iata);
+    const img=AL.icons&&logo(code);if(AL.icons)hits.push({x:p.x,y,r:18,a});
     if(img){const w=Math.min(54,img.naturalWidth*22/img.naturalHeight),h=img.naturalHeight*w/img.naturalWidth;ctx.fillStyle="#fffffff0";ctx.beginPath();ctx.roundRect(p.x-w/2-3,y-h/2-3,w+6,h+6,5);ctx.fill();ctx.drawImage(img,p.x-w/2,y-h/2,w,h)}
-    else if(AL.icons){const t=i?.iata||code;ctx.beginPath();ctx.arc(p.x,y,10,0,7);ctx.fillStyle=`hsl(${hue(code)},70%,38%)`;ctx.fill();ctx.lineWidth=1.5;ctx.strokeStyle="#fff";ctx.stroke();ctx.fillStyle="#fff";ctx.font=`bold ${t.length>2?8:10}px system-ui`;ctx.textAlign="center";ctx.fillText(t,p.x,y+3.5)}
+    else if(AL.icons){const t=code;ctx.beginPath();ctx.arc(p.x,y,10,0,7);ctx.fillStyle=`hsl(${hue(code)},70%,38%)`;ctx.fill();ctx.lineWidth=1.5;ctx.strokeStyle="#fff";ctx.stroke();ctx.fillStyle="#fff";ctx.font=`bold ${t.length>2?8:10}px system-ui`;ctx.textAlign="center";ctx.fillText(t,p.x,y+3.5)}
     const text=[];if(AL.call)text.push(i?.callsign?`${i.callsign} (${a.cs})`:a.cs);if(AL.country&&(i?.country||a.country))text.push(`${flag(i?.country_iso)} ${i?.country||a.country}`.trim());
     ctx.font="bold 10px system-ui";ctx.textAlign="center";ctx.lineWidth=3;ctx.strokeStyle="#000d";ctx.fillStyle="#fff";
     text.forEach((t,j)=>{const ty=y+(AL.icons?22:2)+j*12;ctx.strokeText(t,p.x,ty);ctx.fillText(t,p.x,ty)});ctx.textAlign="start";
@@ -1602,7 +1602,7 @@ async function lookups(){
 function renderAirlines(){
   if($("airlines").classList.contains("hide"))return;const count={};for(const{a}of inView){const c=airlineCode(a);if(c)count[c]=(count[c]||0)+1}
   $("alList").innerHTML=Object.entries(count).sort((a,b)=>b[1]-a[1]).slice(0,60).map(([c,n])=>{const i=airlines.get(c);
-    return `<div class="row al" data-al="${esc(c)}">${/^[A-Z0-9]{2}$/.test(i?.iata||"")?`<img class="alogo" src="${esc(logoUrl(i.iata))}" alt="${esc(i.iata)}" onerror="this.className='badge';this.removeAttribute('src');this.outerHTML='<span class=badge style=background:#34415c>'+this.alt+'</span>'">`:`<span class="badge" style="background:hsl(${hue(c)},70%,38%)">${esc(c)}</span>`}<div><b>${esc(i?.name||c)}</b><small>${esc(c)}${i?.callsign?" · "+esc(i.callsign):""}${i?.country?" · "+flag(i.country_iso)+" "+esc(i.country):""}</small></div><em>${n}</em></div>`}).join("")||"No airline flights in view.";
+    return `<div class="row al" data-al="${esc(c)}"><img class="alogo" src="${logoUrl(c,0)}" data-n="0" alt="${esc(c)}" onerror="logoFail(this)"><div><b>${esc(i?.name||c)}</b><small>${esc(c)}${i?.callsign?" · "+esc(i.callsign):""}${i?.country?" · "+flag(i.country_iso)+" "+esc(i.country):""}</small></div><em>${n}</em></div>`}).join("")||"No airline flights in view.";
 }
 for(const[id,k,s]of[["bIcons","icons","alIcons"],["bCall","call","alCall"],["bCountry","country","alCountry"]]){$(id).classList.toggle("on",AL[k]);toggle(id,v=>{AL[k]=v;store.set(s,v?"1":"0");draw();lookups()});$(id).classList.toggle("on",AL[k])}
 $("airlines").addEventListener("click",e=>{const r=e.target.closest("[data-al]");if(e.target.closest("#alAll"))$("fCs").value="";else if(r)$("fCs").value=r.dataset.al;else return;$("fCs").oninput()});
@@ -1610,12 +1610,17 @@ toggle("bLines",v=>{showLines=v;draw();lookups()});
 $("bInfo").onclick=()=>document.body.classList.toggle("credits");
 setInterval(lookups,3500);
 
-/* ---- airline logos (hosted by a third-party logo service) ---- */
-const logoUrl=iata=>`https://img.wway.io/pics/root/${encodeURIComponent(iata)}@png?exar=1&rs=fit:160:60`;
-function logo(iata){
-  if(!/^[A-Z0-9]{2}$/.test(iata||""))return null;let i=LOGOS.get(iata);
-  if(!i){i=new Image();i.onload=()=>draw();i.onerror=()=>{i.bad=true};i.src=logoUrl(iata);LOGOS.set(iata,i)}
-  return i.complete&&i.naturalWidth&&!i.bad?i:null;
+/* ---- airline logos, keyed by the ICAO airline code in the callsign (community collection on GitHub) ---- */
+const LOGO_SETS=["radarbox_logos","flightaware_logos"];
+const logoUrl=(code,n)=>`https://raw.githubusercontent.com/Jxck-S/airline-logos/main/${LOGO_SETS[n]}/${code}.png`;
+function logo(code){
+  let l=LOGOS.get(code);
+  if(!l){l={n:0,img:new Image()};const load=()=>l.img.src=logoUrl(code,l.n);l.img.onload=()=>draw();l.img.onerror=()=>{if(++l.n<LOGO_SETS.length)load();else l.bad=true};load();LOGOS.set(code,l)}
+  return !l.bad&&l.img.complete&&l.img.naturalWidth?l.img:null;
+}
+function logoFail(img){
+  const code=img.alt,n=Number(img.dataset.n)+1;
+  if(n<LOGO_SETS.length){img.dataset.n=n;img.src=logoUrl(code,n)}else img.outerHTML=`<span class="badge" style="background:#34415c">${esc(code)}</span>`;
 }
 
 /* ---- aircraft categories and data sources ---- */
@@ -1634,18 +1639,9 @@ for(const[box,set,key]of[["cats",hiddenCat,"cat"],["srcs",hiddenSrc,"src"]]){
     i.onchange=()=>{i.checked?set.delete(i.value):set.add(i.value);store.set("hide_"+key,JSON.stringify([...set]));draw()}}
 }
 
-/* ---- settings tabs and accounts ---- */
+/* ---- settings tabs ---- */
 for(const t of document.querySelectorAll("[data-tab]"))t.onclick=()=>{for(const b of document.querySelectorAll("[data-tab]"))b.classList.toggle("on",b===t);for(const p of document.querySelectorAll("[data-pane]"))p.classList.toggle("hide",p.dataset.pane!==t.dataset.tab)};
-function oskyState(msg){const id=store.get("oskyId");$("oskyMsg").textContent=msg||(id?"Signed in as "+id:"Not signed in.");$("oskyOut").classList.toggle("hide",!id);$("oskyForm").classList.toggle("hide",!!id)}
-$("oskyIn").onclick=async()=>{
-  const id=$("oskyId").value.trim(),sec=$("oskySecret").value.trim();if(!id||!sec)return oskyState("Enter both the client ID and the client secret.");
-  oskyState("Checking…");
-  try{const r=await fetch("/api/opensky/check",{headers:{"X-OSKY-ID":id,"X-OSKY-SECRET":sec}}),j=await r.json();if(!r.ok||!j.ok)throw new Error(j.error||"Sign-in failed");
-    store.set("oskyId",id);store.set("oskySecret",sec);$("oskySecret").value="";oskyState()}catch(e){oskyState("Sign-in failed: "+e.message)}
-};
-$("oskyOut").onclick=()=>{store.set("oskyId","");store.set("oskySecret","");oskyState()};
-oskyState();
-$("gSave").onclick=()=>{const k=$("gKey").value.trim();if(!k)return toast("Paste your API key first.");store.set("gkey",k);$("gKey").value="";setMap("google")};
+try{localStorage.removeItem("oskyId");localStorage.removeItem("oskySecret")}catch(e){}
 
 /* ---- weather: volcanic ash, North America radar ---- */
 const ashLayer=L.layerGroup().addTo(map);
