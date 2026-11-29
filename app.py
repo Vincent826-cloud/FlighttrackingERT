@@ -538,11 +538,12 @@ def navaids(bbox):
 
 def airport_layout(lat, lon):
     """Runways, taxiways, terminals and gates mapped in OpenStreetMap."""
-    ql = ('[out:json][timeout:25];(way["aeroway"~"^(runway|taxiway|terminal|apron|hangar)$"](around:5000,%.4f,%.4f);'
-          'node["aeroway"="gate"](around:5000,%.4f,%.4f););out geom 6000;' % (lat, lon, lat, lon))
+    dy, dx = 0.036, 0.036 / max(0.2, math.cos(math.radians(lat)))
+    ql = ('[out:json][timeout:20][bbox:%.4f,%.4f,%.4f,%.4f];(way["aeroway"~"^(runway|taxiway|terminal|apron|hangar)$"];'
+          'node["aeroway"="gate"];);out geom 6000;' % (lat - dy, lon - dx, lat + dy, lon + dx))
     for server in ("https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"):
         try:
-            j = fetch_json(server + "?data=" + urllib.parse.quote(ql), ttl=86400, gap=2, timeout=40)
+            j = fetch_json(server + "?data=" + urllib.parse.quote(ql), ttl=86400, gap=2, timeout=12)
             break
         except (Upstream, ValueError) as e:
             problem = e
@@ -951,7 +952,7 @@ body.credits .leaflet-bottom{bottom:78px}
 #dock #bFilter svg{padding:0}#dock .fab.on svg{box-shadow:0 0 0 2px #37e28a}
 .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;margin-bottom:6px}.stats div{background:#000;border-radius:10px;text-align:center;padding:6px 2px}.stats b{display:block;font-size:20px;color:#6dffb0}.stats small{font-size:10px}
 .goal{background:#ffffff0d;border-radius:10px;padding:7px 10px;margin-bottom:6px}.goal small{display:block;font-size:11px;color:#9fb0cc}.goal.done{background:#37e28a26}.goal.locked b{opacity:.65}.meter{height:4px;border-radius:2px;background:#ffffff1f;margin-top:5px}.meter i{display:block;height:100%;border-radius:2px;background:#37e28a}
-.apbtns{display:flex;gap:8px}.apbtns button{flex:1}#bChartX{position:fixed;bottom:90px;left:50%;transform:translateX(-50%);z-index:1005}
+.apbtns{display:flex;gap:8px}.apbtns button{flex:1}#chartBar{left:10px;right:10px;bottom:90px;max-width:480px;margin:0 auto;padding:8px 10px;font-size:12px;z-index:1005}#chartBar>div+div{display:flex;gap:6px;margin-top:6px}#chartBar button{flex:1;font-size:12px;padding:7px 4px}
 .chl{background:#000c;color:#fff;border:0;box-shadow:none;font-weight:700;font-size:11px;padding:1px 6px}.chl::before{display:none}
 .wx{position:relative;padding-right:52px}.wx::after{content:"OFF";position:absolute;right:10px;top:50%;transform:translateY(-50%);font-size:10px;font-weight:700;border-radius:999px;padding:3px 7px;background:#0008;color:#aab}.wx.on::after{content:"ON";background:#04100a;color:#6dffb0}
 .chl{position:absolute;transform:translate(-50%,-50%);white-space:nowrap}.chl.twy{background:#ffd23f;color:#000;border-radius:3px;padding:0 4px}.chl.rwy{background:#c62828}.chl.term{background:#1565c0}.chl.gate{background:#37e28a;color:#000;margin-top:-11px;font-size:9px;padding:0 3px}
@@ -963,20 +964,21 @@ body.credits .leaflet-bottom{bottom:78px}
  <input id="q" placeholder="Search flight, reg or airport" autocomplete="off">
  <button id="bInstall" class="on hide">Install</button>
 </div>
-<nav id="dock"><button id="bLayers" class="fab" aria-label="Settings"><svg viewBox="0 0 48 48" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="3.2" stroke-linejoin="round"><path d="M21 5h6l1 6 4 2 5-4 4 4-4 5 2 4 6 1v6l-6 1-2 4 4 5-4 4-5-4-4 2-1 6h-6l-1-6-4-2-5 4-4-4 4-5-2-4-6-1v-6l6-1 2-4-4-5 4-4 5 4 4-2z"/><circle cx="24" cy="26" r="6"/></g></svg><span>Settings</span></button><button id="bWeather" class="fab" aria-label="Weather"><svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="31" cy="16" r="8" fill="#ffd23f"/><path d="M13 39a9 9 0 0 1 1-18 12 12 0 0 1 22 4 7 7 0 0 1-1 14z" fill="#8fd6ff" stroke="#fff" stroke-width="2"/><path d="M17 42l-2 4M26 42l-2 4M35 42l-2 4" stroke="#4db8ff" stroke-width="3" stroke-linecap="round"/></svg><span>Weather</span></button><button id="bCharts" class="fab" aria-label="Airport charts"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M8 12l10-4 12 4 10-4v28l-10 4-12-4-10 4zM18 8v28M30 12v28" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linejoin="round"/></svg><span>Charts</span></button><button id="bFilter" class="fab" aria-label="Filters"><svg viewBox="0 0 48 48" aria-hidden="true"><defs><linearGradient id="gC" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff3b0"/><stop offset=".5" stop-color="#ffc928"/><stop offset="1" stop-color="#c67c00"/></linearGradient></defs><circle cx="24" cy="24" r="21" fill="url(#gC)"/><circle cx="24" cy="24" r="16" fill="none" stroke="#8a5600" stroke-width="1.6" opacity=".65"/><path d="M14 16h20l-7.5 9v8l-5 3V25z" fill="#5b3800"/><path d="M10 18a15 15 0 0 1 9-9" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" opacity=".8"/></svg><span>Filters</span></button><button id="bCollect" class="fab" aria-label="Collection"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M15 8h18v8a9 9 0 0 1-18 0z" fill="#ffd23f"/><path d="M15 11H8c0 7 3 10 8 10M33 11h7c0 7-3 10-8 10M24 25v8M16 40h16M19 40c0-5 2-7 5-7s5 2 5 7" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Collect</span></button><button id="bAr" class="fab" aria-label="AR"><svg viewBox="0 0 48 48" aria-hidden="true"><defs><linearGradient id="gA" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5ee7ff"/><stop offset=".55" stop-color="#5b7cff"/><stop offset="1" stop-color="#b45cff"/></linearGradient></defs><path d="M6 16a5 5 0 0 1 5-5h5l3-4h10l3 4h5a5 5 0 0 1 5 5v19a5 5 0 0 1-5 5H11a5 5 0 0 1-5-5z" fill="url(#gA)"/><circle cx="24" cy="26" r="11" fill="#0d1526" stroke="#fff" stroke-width="2"/><path d="M24 18.5c1 0 1.5 1.2 1.5 2.5v3l6.5 4v2l-6.5-2v3.5l2 1.5v1.5l-3.5-1-3.500 1V33l2-1.500V28L16 30v-2l6.500-4v-3c0-1.300.5-2.500 1.500-2.500z" fill="#ffcc00"/><circle cx="37" cy="17" r="2.200" fill="#fff"/></svg><span>AR</span></button><button id="bAirlines" class="fab" aria-label="Airlines"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 4c2 0 3 3 3 6v8l17 10v4l-17-5v9l6 5v3l-9-2-9 2v-3l6-5v-9L4 32v-4l17-10v-8c0-3 1-6 3-6z" fill="currentColor"/></svg><span>Airlines</span></button><button id="b3d" class="fab" aria-label="3D"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 5 41 14.500v19L24 43 7 33.500v-19ZM7 14.500 24 24l17-9.500M24 24v19" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>3D</span></button><button id="bAlerts" class="fab" aria-label="Alerts"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M12 33V21a12 12 0 0 1 24 0v12l4 4H8zM20 42h8" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Alerts</span></button><button id="bPlay" class="fab" aria-label="Replay"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M10 24a15 15 0 1 0 5-11M14 6v8h8M21 18l10 6-10 6z" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Replay</span></button><button id="bMe" class="fab" aria-label="Locate"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 4v8M24 36v8M4 24h8M36 24h8M24 12a12 12 0 1 0 0 24 12 12 0 1 0 0-24M24 22v4M22 24h4" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Locate</span></button></nav>
+<nav id="dock"><button id="bLayers" class="fab" aria-label="Settings"><svg viewBox="0 0 48 48" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="3.2" stroke-linejoin="round"><path d="M21 5h6l1 6 4 2 5-4 4 4-4 5 2 4 6 1v6l-6 1-2 4 4 5-4 4-5-4-4 2-1 6h-6l-1-6-4-2-5 4-4-4 4-5-2-4-6-1v-6l6-1 2-4-4-5 4-4 5 4 4-2z"/><circle cx="24" cy="26" r="6"/></g></svg><span>Settings</span></button><button id="bWeather" class="fab" aria-label="Weather"><svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="31" cy="16" r="8" fill="#ffd23f"/><path d="M13 39a9 9 0 0 1 1-18 12 12 0 0 1 22 4 7 7 0 0 1-1 14z" fill="#8fd6ff" stroke="#fff" stroke-width="2"/><path d="M17 42l-2 4M26 42l-2 4M35 42l-2 4" stroke="#4db8ff" stroke-width="3" stroke-linecap="round"/></svg><span>Weather</span></button><button id="bCharts" class="fab" aria-label="Airport charts"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M8 12l10-4 12 4 10-4v28l-10 4-12-4-10 4zM18 8v28M30 12v28" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linejoin="round"/></svg><span>Charts</span></button><button id="bMonitor" class="fab" aria-label="Live monitor"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M6 25h9l5-14 8 27 5-13h9" fill="none" stroke="#6dffb0" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Monitor</span></button><button id="bFilter" class="fab" aria-label="Filters"><svg viewBox="0 0 48 48" aria-hidden="true"><defs><linearGradient id="gC" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff3b0"/><stop offset=".5" stop-color="#ffc928"/><stop offset="1" stop-color="#c67c00"/></linearGradient></defs><circle cx="24" cy="24" r="21" fill="url(#gC)"/><circle cx="24" cy="24" r="16" fill="none" stroke="#8a5600" stroke-width="1.6" opacity=".65"/><path d="M14 16h20l-7.5 9v8l-5 3V25z" fill="#5b3800"/><path d="M10 18a15 15 0 0 1 9-9" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" opacity=".8"/></svg><span>Filters</span></button><button id="bCollect" class="fab" aria-label="Collection"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M15 8h18v8a9 9 0 0 1-18 0z" fill="#ffd23f"/><path d="M15 11H8c0 7 3 10 8 10M33 11h7c0 7-3 10-8 10M24 25v8M16 40h16M19 40c0-5 2-7 5-7s5 2 5 7" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Collect</span></button><button id="bAr" class="fab" aria-label="AR"><svg viewBox="0 0 48 48" aria-hidden="true"><defs><linearGradient id="gA" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5ee7ff"/><stop offset=".55" stop-color="#5b7cff"/><stop offset="1" stop-color="#b45cff"/></linearGradient></defs><path d="M6 16a5 5 0 0 1 5-5h5l3-4h10l3 4h5a5 5 0 0 1 5 5v19a5 5 0 0 1-5 5H11a5 5 0 0 1-5-5z" fill="url(#gA)"/><circle cx="24" cy="26" r="11" fill="#0d1526" stroke="#fff" stroke-width="2"/><path d="M24 18.5c1 0 1.5 1.2 1.5 2.5v3l6.5 4v2l-6.5-2v3.5l2 1.5v1.5l-3.5-1-3.500 1V33l2-1.500V28L16 30v-2l6.500-4v-3c0-1.300.5-2.500 1.500-2.500z" fill="#ffcc00"/><circle cx="37" cy="17" r="2.200" fill="#fff"/></svg><span>AR</span></button><button id="bAirlines" class="fab" aria-label="Airlines"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 4c2 0 3 3 3 6v8l17 10v4l-17-5v9l6 5v3l-9-2-9 2v-3l6-5v-9L4 32v-4l17-10v-8c0-3 1-6 3-6z" fill="currentColor"/></svg><span>Airlines</span></button><button id="b3d" class="fab" aria-label="3D"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 5 41 14.500v19L24 43 7 33.500v-19ZM7 14.500 24 24l17-9.500M24 24v19" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>3D</span></button><button id="bAlerts" class="fab" aria-label="Alerts"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M12 33V21a12 12 0 0 1 24 0v12l4 4H8zM20 42h8" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Alerts</span></button><button id="bPlay" class="fab" aria-label="Replay"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M10 24a15 15 0 1 0 5-11M14 6v8h8M21 18l10 6-10 6z" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Replay</span></button><button id="bMe" class="fab" aria-label="Locate"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 4v8M24 36v8M4 24h8M36 24h8M24 12a12 12 0 1 0 0 24 12 12 0 1 0 0-24M24 22v4M22 24h4" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Locate</span></button></nav>
 <div id="layers" class="box sheet hide">
  <div class="tabs"><button data-tab="map" class="on">Map</button><button data-tab="data">Visibility</button></div>
  <div data-pane="map">
   <h4>Map type</h4><div id="types"><button data-map="hybrid"><i class="t-hybrid"></i>Hybrid</button><button data-map="satellite"><i class="t-satellite"></i>Satellite</button><button data-map="normal"><i class="t-normal"></i>Normal</button><button data-map="terrain"><i class="t-terrain"></i>Terrain</button><button data-map="silver"><i class="t-silver"></i>Silver</button><button data-map="dark"><i class="t-dark"></i>Dark</button><button data-map="aubergine"><i class="t-aubergine"></i>Night blue</button><button data-map="plain"><i class="t-plain"></i>Plain</button><button data-map="bw"><i class="t-bw"></i>Black & white</button></div>
   <button data-map="google" class="wide">Google hybrid (needs your API key)</button>
   <h4>Show on map</h4><div class="chips"><button id="bAtc" class="on">ATC & airports</button><button id="bNav">Navaids</button><button id="bNight">Day / night</button><button id="bMil">Military only</button></div>
-  <div class="cred" style="padding:0 0 8px">App version 14 · 28 Nov 2026</div><h4>Jump to</h4><select id="region"><option value="">Choose a region…</option><option value="25,10,1">Whole world</option><option value="14.5,121,7">Philippines</option><option value="8,108,5">Southeast Asia</option><option value="33,115,4">Asia</option><option value="50,10,5">Europe</option><option value="39,-96,4">United States</option><option value="15,-85,3">Americas</option><option value="25,52,5">Middle East</option><option value="-27,140,4">Australia</option><option value="3,22,3">Africa</option><option value="-18,-58,3">South America</option></select>
+  <div class="cred" style="padding:0 0 8px">App version 15 · 29 Nov 2026</div><h4>Jump to</h4><select id="region"><option value="">Choose a region…</option><option value="25,10,1">Whole world</option><option value="14.5,121,7">Philippines</option><option value="8,108,5">Southeast Asia</option><option value="33,115,4">Asia</option><option value="50,10,5">Europe</option><option value="39,-96,4">United States</option><option value="15,-85,3">Americas</option><option value="25,52,5">Middle East</option><option value="-27,140,4">Australia</option><option value="3,22,3">Africa</option><option value="-18,-58,3">South America</option></select>
  </div>
  <div data-pane="data" class="hide"><h4>Position sources</h4><div id="srcs"><label class="check"><input type="checkbox" value="adsb" checked> ADS-B</label><label class="check"><input type="checkbox" value="mlat" checked> MLAT</label><label class="check"><input type="checkbox" value="adsc" checked> ADS-C (satellite link)</label><label class="check"><input type="checkbox" value="tisb" checked> TIS-B / ADS-R</label><label class="check"><input type="checkbox" value="other" checked> Other</label></div>
   <h4>Connection</h4><div id="conn" class="cred" style="padding:0">Connecting…</div></div>
 </div>
 <div id="weather" class="box sheet hide"><h4>Weather layers</h4><button id="bMetar" class="wx"><b>Airport weather</b><small>Temperature and flight category at airports</small></button><button id="bRain" class="wx"><b>Rain radar</b><small>Precipitation, where radar coverage exists</small></button><button id="bRadarUS" class="wx"><b>US radar</b><small>High-detail radar over the continental US</small></button><button id="bClouds" class="wx"><b>Clouds</b><small>Satellite infrared: Asia-Pacific and Americas</small></button><button id="bSig" class="wx"><b>SIGMET & turbulence</b><small>Hazard areas and pilot turbulence reports</small></button><button id="bVolcano" class="wx"><b>Volcanic ash</b><small>Ash advisories, shown only when active</small></button><h4>Airspace</h4><button id="bTfr" class="wx"><b>Airspace restrictions</b><small>Restricted areas and hazards, with the reason</small></button></div>
 <div id="collection" class="box sheet hide"></div>
+<div id="monitor" class="box sheet hide"></div>
 <div id="charts" class="box sheet hide"><h4>Airport charts</h4><input id="cq" placeholder="ICAO, IATA or name (e.g. RPLL)" autocomplete="off"><div id="cList"></div><div class="cred" style="padding:6px 0">Drawn from OpenStreetMap. Detail differs per airport. Not official and not for navigation.</div></div>
 <div id="airlines" class="box sheet hide"><h4>Airlines</h4><div class="chips"><button id="bIcons">Airline icons</button><button id="bCall">Airline callsign</button><button id="bCountry">Airline country</button></div><h4>In view <button id="alAll">Show all</button></h4><div id="alList"></div></div>
 <div id="results" class="box hide"></div>
@@ -999,7 +1001,7 @@ body.credits .leaflet-bottom{bottom:78px}
 </div>
 <div id="alerts" class="box hide"></div>
 <div id="side" class="box hide"></div><div id="toast" class="box hide"></div>
-<div id="v3d" class="hide"></div><button id="b3dx" class="hide">✕ Close 3D</button><button id="bStop" class="hide">✕ Close replay</button><button id="bChartX" class="hide">✕ Close chart</button>
+<div id="v3d" class="hide"></div><button id="b3dx" class="hide">✕ Close 3D</button><button id="bStop" class="hide">✕ Close replay</button><div id="chartBar" class="box hide"><div id="chartStat"></div><div><button id="cRetry" class="hide">↻ Retry</button><button id="cInfo">ℹ Runways & taxiways</button><button id="bChartX">✕ Close chart</button></div></div>
 <div id="ar" class="hide"><video id="arVideo" autoplay playsinline muted></video><canvas id="arCanvas"></canvas><button id="arClose">✕ Close AR</button><div id="arInfo"></div></div>
 <button id="bInfo" aria-label="Map data credits">ⓘ</button>
 <script>
@@ -1352,7 +1354,7 @@ $("results").onclick=e=>{
 /* ---------- buttons ---------- */
 const toggle=(id,fn)=>$(id).onclick=()=>fn($(id).classList.toggle("on"));
 toggle("bAtc",on=>{showAtc=on;if(on)atcLayer.addTo(map);else map.removeLayer(atcLayer)});
-const SHEETS={bFilter:"filters",bLayers:"layers",bAirlines:"airlines",bWeather:"weather",bCollect:"collection",bCharts:"charts"};
+const SHEETS={bFilter:"filters",bLayers:"layers",bAirlines:"airlines",bWeather:"weather",bCollect:"collection",bCharts:"charts",bMonitor:"monitor"};
 function openSheet(id){for(const[b,s]of Object.entries(SHEETS)){const show=b===id&&$(s).classList.contains("hide");$(s).classList.toggle("hide",!show);$(b).classList.toggle("on",show)}if(id)$("side").classList.add("hide")}
 $("bAirlines").onclick=()=>{openSheet("bAirlines");renderAirlines();lookups()};$("bWeather").onclick=()=>openSheet("bWeather");$("bFilter").onclick=()=>openSheet("bFilter");$("bLayers").onclick=()=>openSheet("bLayers");
 let rain=null;
@@ -1754,7 +1756,7 @@ function routeFor(a){
   return km(o,here)+km(here,d)>km(o,d)*1.3+250?null:{o,d};
 }
 function drawRoutes(list){
-  if(!showLines)return;let full=0;const max=selected?0:350;
+  if(!showLines||!$("chartBar").classList.contains("hide"))return;let full=0;const max=selected?0:350;
   ctx.lineCap="round";
   for(const{a,p,ll}of list){
     if(a.hex===selected||a.ground)continue;
@@ -1934,29 +1936,85 @@ async function airportBrief(ap){
   showBrief("Airport briefing · "+(ap.iata||ap.id),parts);
 }
 
-/* ---- airport chart from OpenStreetMap ---- */
+/* ---- airport charts: runways appear first (OurAirports), then taxiways, terminals and gates (OpenStreetMap) ---- */
 const chartLayer=L.layerGroup().addTo(map);
-let chartRelabel=null;
-function closeChart(){if(chartRelabel)map.off("zoomend",chartRelabel);chartRelabel=null;chartLayer.clearLayers();$("bChartX").classList.add("hide")}
-$("bChartX").onclick=closeChart;
-async function showChart(ap){
-  toast("Loading airport chart…");
-  try{const j=await api(`/api/layout?lat=${ap.lat}&lon=${ap.lon}`);if(!j.items.length)throw new Error("OpenStreetMap has no chart data for this airport.");
-    closeChart();closePanel();const all=[];
-    const style={apron:{color:"#4b566b",weight:1,fillColor:"#252c3a",fillOpacity:1},terminal:{color:"#fff",weight:1,fillColor:"#2f8cff",fillOpacity:.95},hangar:{color:"#fff",weight:1,fillColor:"#8e6cd9",fillOpacity:.9},taxiway:{color:"#ffd23f",weight:2.5,opacity:.9},runway:{color:"#eef2f7",weight:9,lineCap:"butt"}};
-    L.rectangle([[-90,-540],[90,540]],{stroke:false,fillColor:"#05070b",fillOpacity:.96,interactive:false}).addTo(chartLayer);
-    const labels=[],tag=(at,text,cls,min)=>labels.push({min,m:L.marker(at,{interactive:false,icon:L.divIcon({className:"",iconSize:[0,0],html:`<span class="chl ${cls}">${esc(text)}</span>`})})}),placed={};
-    for(const k of["apron","taxiway","runway","hangar","terminal","gate"])for(const i of j.items){if(i.k!==k)continue;all.push(...i.pts);const mid=i.pts[Math.floor(i.pts.length/2)];
-      if(k==="gate"){L.circleMarker(i.pts[0],{radius:3,color:"#000",weight:1,fillColor:"#37e28a",fillOpacity:1,bubblingMouseEvents:false}).bindPopup("Gate "+esc(i.ref||"")).addTo(chartLayer);if(i.ref)tag(i.pts[0],i.ref,"gate",16);continue}
-      const area=k==="apron"||k==="terminal"||k==="hangar";(area?L.polygon:L.polyline)(i.pts,{...style[k],interactive:false}).addTo(chartLayer);
-      const centre=area?[i.pts.reduce((t,p)=>t+p[0],0)/i.pts.length,i.pts.reduce((t,p)=>t+p[1],0)/i.pts.length]:mid;
-      if(k==="runway"&&i.ref){const two=i.pts.length<3?[(i.pts[0][0]+i.pts.at(-1)[0])/2,(i.pts[0][1]+i.pts.at(-1)[1])/2]:mid;tag(two,"RWY "+i.ref,"rwy",11)}
-      if(k==="terminal"&&i.name)tag(centre,i.name,"term",13);
-      if(k==="taxiway"&&i.ref){const seen=placed[i.ref]||(placed[i.ref]=[]);if(!seen.some(p=>km(p,mid)<.35)){seen.push(mid);tag(mid,i.ref,"twy",14)}}}
-    const relabel=()=>{for(const l of labels)if(map.getZoom()>=l.min)chartLayer.addLayer(l.m);else chartLayer.removeLayer(l.m)};
-    if(chartRelabel)map.off("zoomend",chartRelabel);chartRelabel=relabel;map.on("zoomend",relabel);
-    map.fitBounds(all,{padding:[10,70]});relabel();$("bChartX").classList.remove("hide");toast(`${ap.iata||ap.id} chart. Zoom in for taxiway letters and gate numbers. Not for navigation.`)}catch(e){toast("Airport chart: "+e.message)}
+let chartRelabel=null,chartSeq=0,chartAp=null,chartData={items:[],runways:[]},chartAbort=null;
+function clearChartDrawing(){if(chartRelabel)map.off("zoomend",chartRelabel);chartRelabel=null;chartLayer.clearLayers()}
+function closeChart(){chartSeq++;chartAbort?.abort();clearChartDrawing();$("chartBar").classList.add("hide")}
+function chartStatus(text,retry){$("chartStat").textContent=text;$("cRetry").classList.toggle("hide",!retry)}
+function drawChart(items){
+  clearChartDrawing();const all=[];
+  const style={apron:{color:"#4b566b",weight:1,fillColor:"#252c3a",fillOpacity:1},terminal:{color:"#fff",weight:1,fillColor:"#2f8cff",fillOpacity:.95},hangar:{color:"#fff",weight:1,fillColor:"#8e6cd9",fillOpacity:.9},taxiway:{color:"#ffd23f",weight:2.5,opacity:.9},runway:{color:"#eef2f7",weight:9,lineCap:"butt"}};
+  L.rectangle([[-90,-540],[90,540]],{stroke:false,fillColor:"#05070b",fillOpacity:.96,interactive:false}).addTo(chartLayer);
+  const labels=[],tag=(at,text,cls,min)=>labels.push({min,m:L.marker(at,{interactive:false,icon:L.divIcon({className:"",iconSize:[0,0],html:`<span class="chl ${cls}">${esc(text)}</span>`})})}),placed={};
+  for(const k of["apron","taxiway","runway","hangar","terminal","gate"])for(const i of items){if(i.k!==k||!i.pts.length)continue;all.push(...i.pts);const mid=i.pts[Math.floor(i.pts.length/2)];
+    if(k==="gate"){L.circleMarker(i.pts[0],{radius:3,color:"#000",weight:1,fillColor:"#37e28a",fillOpacity:1,bubblingMouseEvents:false}).bindPopup("Gate "+esc(i.ref||"")).addTo(chartLayer);if(i.ref)tag(i.pts[0],i.ref,"gate",16);continue}
+    const area=k==="apron"||k==="terminal"||k==="hangar";(area?L.polygon:L.polyline)(i.pts,{...style[k],interactive:false}).addTo(chartLayer);
+    const centre=[i.pts.reduce((t,p)=>t+p[0],0)/i.pts.length,i.pts.reduce((t,p)=>t+p[1],0)/i.pts.length];
+    if(k==="runway"&&i.ref)tag(i.pts.length<3?centre:mid,"RWY "+i.ref,"rwy",11);
+    if(k==="terminal"&&i.name)tag(centre,i.name,"term",13);
+    if(k==="taxiway"&&i.ref){const seen=placed[i.ref]||(placed[i.ref]=[]);if(!seen.some(p=>km(p,mid)<.35)){seen.push(mid);tag(mid,i.ref,"twy",14)}}}
+  chartRelabel=()=>{for(const l of labels)if(map.getZoom()>=l.min)chartLayer.addLayer(l.m);else chartLayer.removeLayer(l.m)};
+  map.on("zoomend",chartRelabel);chartRelabel();return all;
 }
+/* ask OpenStreetMap straight from the phone; shared cloud servers are often refused or slow */
+async function osmLayout(ap,signal){
+  const key="chart_"+ap.id;try{const c=JSON.parse(store.get(key)||"null");if(c&&Date.now()-c.at<7*864e5)return c.items}catch(e){}
+  const dy=.036,dx=dy/Math.max(.2,Math.cos(ap.lat*Math.PI/180)),bb=[ap.lat-dy,ap.lon-dx,ap.lat+dy,ap.lon+dx].map(v=>v.toFixed(4)).join(",");
+  const ql=`[out:json][timeout:20][bbox:${bb}];(way["aeroway"~"^(runway|taxiway|terminal|apron|hangar)$"];node["aeroway"="gate"];);out geom 6000;`;
+  let items=null;
+  for(const server of["https://overpass-api.de/api/interpreter","https://overpass.kumi.systems/api/interpreter",null]){
+    const one=new AbortController(),stop=()=>one.abort(),timer=setTimeout(stop,server?18000:25000);signal.addEventListener("abort",stop);
+    try{
+      if(server){const r=await fetch(server,{method:"POST",body:new URLSearchParams({data:ql}),signal:one.signal});if(!r.ok)throw new Error(r.status);const j=await r.json();
+        items=(j.elements||[]).map(e=>({k:e.tags?.aeroway,ref:e.tags?.ref,name:e.tags?.name,pts:e.geometry?e.geometry.filter(Boolean).map(p=>[p.lat,p.lon]):e.lat!==undefined?[[e.lat,e.lon]]:[]}))}
+      else{const r=await fetch(`/api/layout?lat=${ap.lat}&lon=${ap.lon}`,{signal:one.signal});if(!r.ok)throw new Error(r.status);items=(await r.json()).items}
+    }catch(e){items=null}finally{clearTimeout(timer);signal.removeEventListener("abort",stop)}
+    if(items||signal.aborted)break;
+  }
+  if(!items)throw new Error("busy");
+  if(items.length){const text=JSON.stringify({at:Date.now(),items});if(text.length<600000)store.set(key,text)}
+  return items;
+}
+async function showChart(ap){
+  closeChart();closePanel();const seq=chartSeq;chartAp=ap;chartData={items:[],runways:[]};chartAbort=new AbortController();
+  $("chartBar").classList.remove("hide");chartStatus(`${ap.iata||ap.id}: loading runways…`);
+  map.setView([ap.lat,ap.lon],14);drawChart([]);let full=false;
+  const quick=api("/api/runways?id="+encodeURIComponent(ap.k||ap.id)).then(j=>{if(seq!==chartSeq)return;chartData.runways=j.runways;
+    if(full)return;const lines=j.runways.filter(r=>r.line).map(r=>({k:"runway",ref:r.a+"/"+r.b,pts:r.line}));
+    if(lines.length){map.fitBounds(drawChart(lines),{padding:[20,80]})}chartStatus(`${ap.iata||ap.id}: ${lines.length} runway${lines.length===1?"":"s"} shown. Loading taxiways and terminals…`)}).catch(()=>{});
+  try{const items=await osmLayout(ap,chartAbort.signal);if(seq!==chartSeq)return;
+    if(!items.length){await quick;if(seq===chartSeq)chartStatus("No taxiway or terminal data mapped for this airport.");return}
+    full=true;chartData.items=items;map.fitBounds(drawChart(items),{padding:[10,80]});chartRelabel();chartStatus(`${ap.iata||ap.id} chart ready. Zoom in for letters and gates. Not for navigation.`)}
+  catch(e){await quick;if(seq===chartSeq)chartStatus("Taxiway and terminal data did not load.",true)}
+}
+function chartInfo(){
+  const ap=chartAp;if(!ap)return;const of=k=>chartData.items.filter(i=>i.k===k),uniq=l=>[...new Set(l.filter(Boolean))].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}));
+  const twy=uniq(of("taxiway").map(i=>i.ref)),term=uniq(of("terminal").map(i=>i.name)),gates=uniq(of("gate").map(i=>i.ref));
+  const rw=chartData.runways.map(r=>`<div class="row"><b>Runway ${val(r.a)}/${val(r.b)}</b><br><small>${val(r.len," ft")} long · ${val(r.wid," ft")} wide · surface ${val(r.surf)}</small></div>`).join("");
+  const list=(title,l)=>`<h4>${title} (${l.length})</h4><p>${l.length?l.map(esc).join(" · "):"Not available."}</p>`;
+  side(`<h4>${esc(ap.iata||ap.id)} · ${esc(ap.name)}</h4>${rw||"<p>No runway details.</p>"}${list("Taxiways",twy)}${list("Terminals",term)}${list("Gates",gates)}<div class="cred" style="padding:0">Sources: OurAirports and OpenStreetMap. May be incomplete. Not for navigation.</div>`);
+}
+$("bChartX").onclick=closeChart;$("cRetry").onclick=()=>showChart(chartAp);$("cInfo").onclick=chartInfo;
+
+/* ---- live monitor: a running summary of the aircraft on screen ---- */
+function renderMonitor(){
+  if($("monitor").classList.contains("hide"))return;
+  const list=inView.map(x=>x.a),air=list.filter(a=>!a.ground),n=v=>v.toLocaleString();
+  const row=(a,extra)=>`<div class="row" data-hex="${esc(a.hex)}"><b>${val(a.cs||a.reg||a.hex.toUpperCase())}</b> ${val(a.type)} · ${extra}</div>`;
+  const emergencies=list.filter(a=>["7500","7600","7700"].includes(a.sq)),mil=list.filter(a=>isMil(a));
+  const count={};for(const a of list){const c=airlineCode(a);if(c)count[c]=(count[c]||0)+1}
+  const top=Object.entries(count).sort((a,b)=>b[1]-a[1]).slice(0,5),best=(key,k)=>air.filter(a=>a[key]!=null).sort((a,b)=>b[key]-a[key]).slice(0,k);
+  const stat=(v,l)=>`<div><b>${n(v)}</b><small>${l}</small></div>`;
+  $("monitor").innerHTML=`<h4>Live monitor · ${new Date().toLocaleTimeString()}</h4><div class="stats">${stat(list.length,"in view")}${stat(air.length,"airborne")}${stat(list.length-air.length,"ground")}${stat(mil.length,"military")}${stat(air.filter(a=>a.vr>300).length,"climbing")}${stat(air.filter(a=>a.vr<-300).length,"descending")}${stat(emergencies.length,"emergency")}${stat(Object.keys(count).length,"airlines")}</div>
+  <h4>Emergency squawks</h4>${emergencies.map(a=>row(a,"squawk "+esc(a.sq))).join("")||"<p>None in view.</p>"}
+  <h4>Busiest airlines</h4>${top.map(([c,k])=>`<div class="row"><b>${esc(airlines.get(c)?.name||c)}</b> · ${k} aircraft</div>`).join("")||"<p>None.</p>"}
+  <h4>Highest</h4>${best("alt",3).map(a=>row(a,n(a.alt)+" ft")).join("")||"<p>—</p>"}
+  <h4>Fastest</h4>${best("gs",3).map(a=>row(a,Math.round(a.gs)+" kt")).join("")||"<p>—</p>"}
+  <div class="cred" style="padding:0">Counts cover the aircraft visible on your screen that match your filters.</div>`;
+}
+$("monitor").onclick=e=>{const t=e.target.closest("[data-hex]"),a=t&&planes.get(t.dataset.hex);if(a){openSheet();map.setView([a.lat,a.lon],Math.max(map.getZoom(),8));selectPlane(a)}};
+$("bMonitor").onclick=()=>{openSheet("bMonitor");renderMonitor()};setInterval(renderMonitor,3000);
 
 /* ---- airspace restrictions and hazards, each with a reason ---- */
 const resLayer=L.layerGroup().addTo(map);let resTimer=null,resNoted=false,resSeq=0;
