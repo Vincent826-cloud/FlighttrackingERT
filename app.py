@@ -18,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 ONLINE = "PORT" in os.environ  # set by the host
 PORT = int(os.environ.get("PORT", 8787))
 HERE = os.path.dirname(os.path.abspath(__file__))
-UA = "FlighttrackingERT/1.0 (personal non-commercial flight map)"
+UA = "FlighttrackingERT/2.0 (personal non-commercial flight map)"
 # on Android the Download folder may not be writable, so save in the app folder
 DATA_DIR = os.path.expanduser("~") if "ANDROID_ROOT" in os.environ else HERE
 DB_PATH = os.path.join(DATA_DIR, "flighttrackingert_history.db")
@@ -357,6 +357,37 @@ def history_trail(h):
 _ap_lock = threading.Lock()
 
 
+def chart_airports():
+    """Full worldwide OurAirports index for chart search; separate from map markers."""
+    cache_path = os.path.join(DATA_DIR, "flighttrackingert_chart_airports.json")
+    with _ap_lock:
+        if os.path.exists(cache_path) and time.time() - os.path.getmtime(cache_path) < 30 * 86400:
+            with open(cache_path, "rb") as f:
+                return f.read()
+        base = "https://davidmegginson.github.io/ourairports-data/"
+        rows = csv.DictReader(io.StringIO(fetch(base + "airports.csv", gap=0, timeout=90).decode("utf-8")))
+        out = []
+        for r in rows:
+            if r.get("type") == "closed":
+                continue
+            try:
+                lat, lon = float(r["latitude_deg"]), float(r["longitude_deg"])
+            except (ValueError, TypeError, KeyError):
+                continue
+            if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+                continue
+            ident = r.get("ident") or ""
+            icao = r.get("icao_code") or r.get("gps_code") or ident
+            out.append({"id": icao, "k": ident, "iata": r.get("iata_code") or "",
+                        "name": r.get("name") or "Unknown airport", "city": r.get("municipality") or "",
+                        "cc": r.get("iso_country") or "", "lat": round(lat, 5), "lon": round(lon, 5),
+                        "type": r.get("type") or "unknown"})
+        body = json.dumps(out, separators=(",", ":")).encode()
+        with open(cache_path, "wb") as fh:
+            fh.write(body)
+        return body
+
+
 def airports():
     with _ap_lock:
         if os.path.exists(AIRPORT_CACHE) and time.time() - os.path.getmtime(AIRPORT_CACHE) < 30 * 86400:
@@ -461,6 +492,8 @@ def route_v2(path, q):
         return {"airlines": lookup("airline", codes)}
     if path == "/api/layout":
         return airport_layout(fnum(q, "lat", -90, 90), fnum(q, "lon", -180, 180))
+    if path == "/api/chart-airports":
+        return {"airports": json.loads(chart_airports())}
     if path == "/api/acars":
         h = q.get("hex", "").lower()
         if not HEX.match(h):
@@ -514,6 +547,13 @@ def route_v2(path, q):
                 out[k] = []
                 out["errors"].append(str(e))
         return out
+    if path == "/api/environment":
+        lat, lon = fnum(q, "lat", -90, 90), fnum(q, "lon", -180, 180)
+        return environment_weather(lat, lon)
+    if path == "/api/cyclones":
+        return active_cyclones()
+    if path == "/api/enso":
+        return enso_status()
     if path == "/api/metarmap":
         j = fetch_json("https://aviationweather.gov/api/data/metar?format=json&bbox=" + bbox_arg(q), ttl=180, gap=0.7)
         return {"metar": j or []}
@@ -677,6 +717,69 @@ def restrictions(bbox):
         except (Upstream, ValueError, AttributeError):
             notes.append("openAIP areas unavailable right now.")
     return {"type": "FeatureCollection", "features": features, "notes": notes}
+
+
+
+# ---------------- weather & climate centre ----------------
+def environment_weather(lat, lon):
+    """Current conditions from Open-Meteo; coordinates are supplied by the map view."""
+    lat = max(-90.0, min(90.0, float(lat)))
+    lon = max(-180.0, min(180.0, float(lon)))
+    fields = ("temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,"
+              "rain,showers,snowfall,weather_code,cloud_cover,pressure_msl,"
+              "wind_speed_10m,wind_direction_10m,wind_gusts_10m,visibility")
+    url = "https://api.open-meteo.com/v1/forecast?" + urllib.parse.urlencode({
+        "latitude": lat, "longitude": lon, "current": fields, "timezone": "UTC"
+    })
+    return fetch_json(url, ttl=300, gap=0.4, timeout=18)
+
+
+def active_cyclones():
+    """NHC active tropical cyclone feed (Atlantic and eastern/central Pacific basins)."""
+    j = fetch_json("https://www.nhc.noaa.gov/CurrentStorms.json", ttl=600, gap=0.5, timeout=20) or {}
+    storms = j.get("activeStorms") or j.get("active_storms") or []
+    out = []
+    for s in storms:
+        try:
+            lat = float(s.get("latitude", s.get("lat")))
+            lon = float(s.get("longitude", s.get("lon")))
+        except (TypeError, ValueError):
+            continue
+        track = []
+        for p in s.get("forecastTrack") or s.get("forecast_track") or []:
+            try:
+                track.append({"lat": float(p.get("latitude", p.get("lat"))),
+                              "lon": float(p.get("longitude", p.get("lon"))),
+                              "time": p.get("date") or p.get("validTime")})
+            except (TypeError, ValueError):
+                continue
+        out.append({
+            "id": s.get("id"), "name": s.get("name") or "Unnamed system",
+            "classification": s.get("classification") or s.get("type"),
+            "intensity": s.get("intensity"), "pressure": s.get("pressure"),
+            "lat": lat, "lon": lon, "movement": s.get("movementDir"),
+            "speed": s.get("movementSpeed"), "track": track
+        })
+    return {"source": "NOAA / National Hurricane Center", "basins": "Atlantic and eastern/central Pacific",
+            "updated": j.get("updateTime") or j.get("lastUpdate"), "storms": out}
+
+
+def enso_status():
+    """Read NOAA CPC Oceanic Niño Index table and classify the latest 3-month value."""
+    raw = fetch("https://www.cpc.ncep.noaa.gov/data/indices/oni.ascii.txt",
+                ttl=86400, gap=0.5, timeout=20).decode("utf-8", "replace")
+    rows = []
+    for line in raw.splitlines():
+        m = re.match(r"^\s*(DJF|JFM|FMA|MAM|AMJ|MJJ|JJA|JAS|ASO|SON|OND|NDJ)\s+(\d{4})\s+(-?\d+(?:\.\d+)?)", line, re.I)
+        if m:
+            rows.append({"season": m.group(1).upper(), "year": int(m.group(2)), "oni": float(m.group(3))})
+    if not rows:
+        raise Upstream(502, "NOAA CPC ONI table could not be parsed")
+    latest = rows[-1]
+    value = latest["oni"]
+    phase = "El Niño" if value >= 0.5 else ("La Niña" if value <= -0.5 else "ENSO-neutral")
+    return {"source": "NOAA Climate Prediction Center", "index": "Oceanic Niño Index (ONI)",
+            "latest": latest, "phase": phase, "recent": rows[-12:]}
 
 
 # ---------------- HTTP server ----------------
@@ -852,7 +955,7 @@ def main():
 PAGE = r'''<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>FlighttrackingERT - Live Flight Tracker</title>
+<title>FlightTrackingERT — Global Aviation & Weather</title>
 <meta name="description" content="FlighttrackingERT: live flight tracker with satellite map, aircraft details, METAR and replay">
 <meta name="theme-color" content="#000000">
 <link rel="manifest" href="/manifest.webmanifest">
@@ -995,6 +1098,37 @@ body.credits .leaflet-bottom{bottom:78px}
 #filters{width:min(360px,calc(100% - 20px));box-sizing:border-box}#catAll{font-size:10px;padding:2px 8px;margin-left:6px}.cat{display:flex!important;align-items:center;gap:8px;background:#ffffff0d;border-radius:12px;padding:7px 9px;margin:0 0 6px!important;color:#fff!important}.cat>span{width:30px;height:30px;border-radius:50%;background:#000;display:flex;align-items:center;justify-content:center;flex:0 0 auto}.cat div{flex:1;min-width:0}.cat b{display:block;font-size:13px}.cat small{display:block;font-size:10px;color:#9fb0cc}.cat em{font-style:normal;font-weight:700;color:#6dffb0;font-size:13px}.cat button{font-size:10px;padding:3px 8px}.cat input{width:20px!important;height:20px;margin:0;accent-color:#37e28a}.cat:has(input:not(:checked)){opacity:.5}
 #chartView{position:fixed;inset:0;z-index:2150;background:#d9dde1;display:flex;flex-direction:column}#cvTop{display:flex;gap:6px;padding:8px;background:#04100a}#cvTop button{flex:1;font-size:13px;padding:8px 2px}#cvBody{flex:1;min-height:0;touch-action:none;overflow:hidden}#cvBody svg{width:100%;height:100%;display:block}#cvMine{display:flex;gap:6px;margin-top:7px}#cvMine button{flex:1;font-size:12px;padding:7px 4px}#cvMine button.hide{display:none}#cvFoot{padding:8px 10px calc(8px + env(safe-area-inset-bottom));background:#04100a;color:#fff;font-size:12px}
 .hide{display:none!important}
+
+/* Weather & Climate Center — compact map-first glass panel */
+#envCenter{z-index:1010;left:10px;right:10px;top:82px;bottom:82px;width:auto;max-width:560px;margin-left:auto;overflow:auto;padding:0;border-radius:20px;background:rgba(5,15,25,.96);border:1px solid rgba(109,255,176,.2);color:#eaf5f0}
+.envHead{display:flex;justify-content:space-between;align-items:flex-start;padding:17px 18px;background:linear-gradient(125deg,#102e35,#102018 70%,#18334b)}
+.envHead small{font-size:9px;letter-spacing:1.4px;color:#6dffb0;font-weight:800}
+.envHead h2{font-size:22px;margin:5px 0 2px;color:#fff;letter-spacing:-.5px}
+.envHead p{margin:0;color:#a9c3b8;font-size:12px}
+#envClose{font-size:25px;border:0;background:#ffffff12;border-radius:50%;width:34px;height:34px;padding:0}
+.envActions{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 14px;border-bottom:1px solid #ffffff12}
+.envActions button{font-size:11px;padding:7px 11px}.envActions span{font-size:10px;color:#9fb8aa;text-align:right}
+.envSection{padding:13px 15px;border-bottom:1px solid #ffffff12}
+.envTitle{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.envSection h3{font-size:10px;letter-spacing:1.1px;color:#91ad9e;margin:0 0 10px}
+.envSource{font-size:9px;color:#6dffb0;border:1px solid #6dffb044;padding:3px 7px;border-radius:99px}
+.envLoading{font-size:12px;color:#9fb8aa;padding:8px 0}
+.envWeatherHero{display:flex;align-items:center;gap:15px;padding:8px 0 12px}
+.envTemp{font-size:42px;font-weight:750;letter-spacing:-2px;color:#fff;line-height:1}
+.envDesc{font-size:12px;color:#b4cabe}.envDesc b{display:block;color:#fff;font-size:14px;margin-bottom:3px}
+.envMetrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+.envMetric{background:#ffffff0b;border:1px solid #ffffff0c;border-radius:11px;padding:9px 10px}
+.envMetric small{display:block;color:#8fa99b;font-size:10px}.envMetric b{display:block;color:#edf8f1;font-size:14px;margin-top:3px}
+.envStorm{display:flex;gap:10px;align-items:center;padding:10px;margin:7px 0;background:#ffffff0a;border:1px solid #ffffff12;border-radius:12px}
+.envStorm .envDot{width:10px;height:10px;border-radius:50%;background:#ffbd59;box-shadow:0 0 12px #ffbd59;flex:0 0 auto}
+.envStorm div{flex:1;min-width:0}.envStorm b{display:block;font-size:13px}.envStorm small{display:block;color:#9fb8aa;font-size:10px;margin-top:3px}
+.envStorm button{font-size:10px;padding:5px 8px}
+.envNote{font-size:10px;color:#849c90;line-height:1.5;margin:8px 0 0}
+.envPhase{font-size:20px;font-weight:750;margin:3px 0 8px;color:#6dffb0}
+.envIndex{display:flex;justify-content:space-between;align-items:center;gap:10px;background:#ffffff0a;border-radius:11px;padding:10px}
+.envIndex b{font-size:20px}.envIndex small{font-size:10px;color:#9fb8aa}
+.envFooter{padding:12px 15px;font-size:10px;color:#849c90;line-height:1.5}
+@media(max-width:700px){#envCenter{left:8px;right:8px;top:74px;bottom:82px;max-width:none}.envHead{padding:14px}.envSection{padding:11px 13px}}
 </style></head><body>
 <div id="map"></div><canvas id="sky"></canvas>
 <div id="top" class="box">
@@ -1009,17 +1143,25 @@ body.credits .leaflet-bottom{bottom:78px}
   <h4>Map type</h4><div id="types"><button data-map="hybrid"><i class="t-hybrid"></i>Hybrid</button><button data-map="satellite"><i class="t-satellite"></i>Satellite</button><button data-map="normal"><i class="t-normal"></i>Normal</button><button data-map="terrain"><i class="t-terrain"></i>Terrain</button><button data-map="silver"><i class="t-silver"></i>Silver</button><button data-map="dark"><i class="t-dark"></i>Dark</button><button data-map="aubergine"><i class="t-aubergine"></i>Night blue</button><button data-map="plain"><i class="t-plain"></i>Plain</button><button data-map="bw"><i class="t-bw"></i>Black & white</button></div>
   <button data-map="google" class="wide">Google hybrid (needs your API key)</button>
   <h4>Show on map</h4><div class="chips"><button id="bAtc" class="on">ATC & airports</button><button id="bNav">Navaids</button><button id="bNight">Day / night</button><button id="bMil">Military only</button></div>
-  <div class="cred" style="padding:0 0 8px">App version 21 · 30 Nov 2026</div><h4>Jump to</h4><select id="region"><option value="">Choose a region…</option><option value="25,10,1">Whole world</option><option value="14.5,121,7">Philippines</option><option value="8,108,5">Southeast Asia</option><option value="33,115,4">Asia</option><option value="50,10,5">Europe</option><option value="39,-96,4">United States</option><option value="15,-85,3">Americas</option><option value="25,52,5">Middle East</option><option value="-27,140,4">Australia</option><option value="3,22,3">Africa</option><option value="-18,-58,3">South America</option></select>
+  <div class="cred" style="padding:0 0 8px">App version 22 · Weather & Climate Center</div><h4>Jump to</h4><select id="region"><option value="">Choose a region…</option><option value="25,10,1">Whole world</option><option value="14.5,121,7">Philippines</option><option value="8,108,5">Southeast Asia</option><option value="33,115,4">Asia</option><option value="50,10,5">Europe</option><option value="39,-96,4">United States</option><option value="15,-85,3">Americas</option><option value="25,52,5">Middle East</option><option value="-27,140,4">Australia</option><option value="3,22,3">Africa</option><option value="-18,-58,3">South America</option></select>
  </div>
  <div data-pane="data" class="hide"><h4>Position sources</h4><div id="srcs"><label class="check"><input type="checkbox" value="adsb" checked> ADS-B</label><label class="check"><input type="checkbox" value="mlat" checked> MLAT</label><label class="check"><input type="checkbox" value="adsc" checked> ADS-C (satellite link)</label><label class="check"><input type="checkbox" value="tisb" checked> TIS-B / ADS-R</label><label class="check"><input type="checkbox" value="other" checked> Other</label></div>
   <h4>Connection</h4><div id="conn" class="cred" style="padding:0">Connecting…</div></div>
 </div>
-<div id="weather" class="box sheet hide"><h4>Weather layers</h4><button id="bMetar" class="wx"><b>Airport weather</b><small>Temperature and flight category at airports</small></button><button id="bRain" class="wx"><b>Rain radar</b><small>Precipitation, where radar coverage exists</small></button><button id="bRadarUS" class="wx"><b>US radar</b><small>High-detail radar over the continental US</small></button><button id="bClouds" class="wx"><b>Clouds</b><small>Satellite infrared: Asia-Pacific and Americas</small></button><button id="bSig" class="wx"><b>SIGMET & turbulence</b><small>Hazard areas and pilot turbulence reports</small></button><button id="bVolcano" class="wx"><b>Volcanic ash</b><small>Ash advisories, shown only when active</small></button><h4>Airspace</h4><button id="bTfr" class="wx"><b>Airspace restrictions</b><small>Restricted areas and hazards, with the reason</small></button></div>
+<div id="weather" class="box sheet hide"><h4>Weather layers</h4><button id="bMetar" class="wx"><b>Airport weather</b><small>Temperature and flight category at airports</small></button><button id="bRain" class="wx"><b>Rain radar</b><small>Precipitation, where radar coverage exists</small></button><button id="bRadarUS" class="wx"><b>US radar</b><small>High-detail radar over the continental US</small></button><button id="bClouds" class="wx"><b>Clouds</b><small>Satellite infrared: Asia-Pacific and Americas</small></button><button id="bSig" class="wx"><b>SIGMET & turbulence</b><small>Hazard areas and pilot turbulence reports</small></button><button id="bVolcano" class="wx"><b>Volcanic ash</b><small>Ash advisories, shown only when active</small></button><h4>Airspace</h4><button id="bTfr" class="wx"><b>Airspace restrictions</b><small>Restricted areas and hazards, with the reason</small></button><button id="bEnvCenter" class="wx on"><b>Weather & Climate Center</b><small>Current conditions · tropical cyclones · ENSO</small></button></div>
+<div id="envCenter" class="box sheet hide">
+ <div class="envHead"><div><small>FLIGHTTRACKINGERT · ENVIRONMENT</small><h2>Weather & Climate</h2><p>Live conditions at the current map centre</p></div><button id="envClose" aria-label="Close">×</button></div>
+ <div class="envActions"><button id="envRefresh" class="on">↻ Refresh data</button><span id="envCoords">Map centre</span></div>
+ <section class="envSection"><h3>LOCAL WEATHER</h3><div id="envCurrent" class="envLoading">Loading current conditions…</div></section>
+ <section class="envSection"><div class="envTitle"><h3>TROPICAL CYCLONES</h3><span class="envSource">NOAA NHC</span></div><div id="envStorms" class="envLoading">Loading active storm feed…</div><p class="envNote">Coverage: Atlantic and eastern/central Pacific. This feed does not represent every global basin.</p></section>
+ <section class="envSection"><div class="envTitle"><h3>EL NIÑO / LA NIÑA</h3><span class="envSource">NOAA CPC · ONI</span></div><div id="envEnso" class="envLoading">Loading latest climate index…</div><p class="envNote">ONI is a three-month sea-surface-temperature anomaly index. It describes ENSO conditions, not a local weather forecast.</p></section>
+ <div class="envFooter">Data availability depends on upstream providers. Always check official meteorological and aviation advisories.</div>
+</div>
 <div id="more" class="box sheet hide"><h4>Camera</h4><div class="mgrid"><button id="bAr" class="fab" aria-label="AR"><svg viewBox="0 0 48 48" aria-hidden="true"><defs><linearGradient id="gA" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5ee7ff"/><stop offset=".55" stop-color="#5b7cff"/><stop offset="1" stop-color="#b45cff"/></linearGradient></defs><path d="M6 16a5 5 0 0 1 5-5h5l3-4h10l3 4h5a5 5 0 0 1 5 5v19a5 5 0 0 1-5 5H11a5 5 0 0 1-5-5z" fill="url(#gA)"/><circle cx="24" cy="26" r="11" fill="#0d1526" stroke="#fff" stroke-width="2"/><path d="M24 18.5c1 0 1.5 1.2 1.5 2.5v3l6.5 4v2l-6.5-2v3.5l2 1.5v1.5l-3.5-1-3.500 1V33l2-1.500V28L16 30v-2l6.500-4v-3c0-1.300.5-2.500 1.500-2.500z" fill="#ffcc00"/><circle cx="37" cy="17" r="2.200" fill="#fff"/></svg><span>AR</span></button><button id="bPhotos" class="fab" aria-label="Aircraft Photos"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M6 13a4 4 0 0 1 4-4h9l5 6h14a4 4 0 0 1 4 4v17a4 4 0 0 1-4 4H10a4 4 0 0 1-4-4z" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linejoin="round"/><circle cx="18" cy="24" r="3" fill="#ffd23f"/><path d="M11 36l10-8 6 5 6-6 8 9" fill="none" stroke="#6dffb0" stroke-width="3"/></svg><span>Photos</span></button><button id="bCollect" class="fab" aria-label="Collection"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M15 8h18v8a9 9 0 0 1-18 0z" fill="#ffd23f"/><path d="M15 11H8c0 7 3 10 8 10M33 11h7c0 7-3 10-8 10M24 25v8M16 40h16M19 40c0-5 2-7 5-7s5 2 5 7" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Collect</span></button></div><h4>Flights</h4><div class="mgrid"><button id="bMonitor" class="fab" aria-label="Live monitor"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M6 25h9l5-14 8 27 5-13h9" fill="none" stroke="#6dffb0" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Monitor</span></button><button id="bAirlines" class="fab" aria-label="Airlines"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 4c2 0 3 3 3 6v8l17 10v4l-17-5v9l6 5v3l-9-2-9 2v-3l6-5v-9L4 32v-4l17-10v-8c0-3 1-6 3-6z" fill="currentColor"/></svg><span>Airlines</span></button><button id="bPlay" class="fab" aria-label="Replay"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M10 24a15 15 0 1 0 5-11M14 6v8h8M21 18l10 6-10 6z" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Replay</span></button><button id="bAlerts" class="fab" aria-label="Alerts"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M12 33V21a12 12 0 0 1 24 0v12l4 4H8zM20 42h8" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Alerts</span></button></div><h4>View</h4><div class="mgrid"><button id="b3d" class="fab" aria-label="3D"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 5 41 14.500v19L24 43 7 33.500v-19ZM7 14.500 24 24l17-9.500M24 24v19" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>3D</span></button><button id="bMe" class="fab" aria-label="Locate"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 4v8M24 36v8M4 24h8M36 24h8M24 12a12 12 0 1 0 0 24 12 12 0 1 0 0-24M24 22v4M22 24h4" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Locate</span></button></div></div>
 <div id="collection" class="box sheet hide"></div>
 <div id="photos" class="box sheet hide"></div>
 <div id="monitor" class="box sheet hide"></div>
-<div id="charts" class="box sheet hide"><h4>Airport charts</h4><input id="cq" placeholder="ICAO, IATA or name (e.g. RPLL)" autocomplete="off"><div id="cList"></div><div class="cred" style="padding:6px 0">Drawn from OpenStreetMap. Detail differs per airport. Not official and not for navigation.</div></div>
+<div id="charts" class="box sheet hide"><h4>Airport charts</h4><input id="cq" placeholder="ICAO, IATA or name (e.g. RPLL)" autocomplete="off"><div id="cList"></div><div class="cred" style="padding:6px 0">Worldwide airport index: OurAirports. Taxiways, aprons and gates are mapped from OpenStreetMap; coverage varies. These are reference diagrams, not official charts and not for navigation.</div></div>
 <div id="airlines" class="box sheet hide"><h4>Airlines</h4><div class="chips"><button id="bIcons">Airline icons</button><button id="bCall">Airline callsign</button><button id="bCountry">Airline country</button></div><h4>In view <button id="alAll">Show all</button></h4><div id="alList"></div></div>
 <div id="results" class="box hide"></div>
 <div id="panel" class="box hide"></div>
@@ -2083,16 +2225,25 @@ async function loadRestrictions(){
 toggle("bTfr",()=>{resNoted=false;loadRestrictions()});
 map.on("moveend",()=>{if(on("bTfr")){clearTimeout(resTimer);resTimer=setTimeout(loadRestrictions,1200)}});
 
-/* ---- airport charts: search any airport ---- */
+/* ---- worldwide airport chart search; the full airport index stays separate from map markers ---- */
+let chartAirports=[] , chartAirportsLoading=null;
+async function loadChartAirports(){
+  if(chartAirports.length)return chartAirports;
+  if(!chartAirportsLoading)chartAirportsLoading=api("/api/chart-airports").then(j=>{chartAirports=Array.isArray(j.airports)?j.airports:[];return chartAirports}).finally(()=>{chartAirportsLoading=null});
+  return chartAirportsLoading;
+}
 function chartList(){
-  const q=$("cq").value.trim().toUpperCase(),c=map.getCenter().wrap();
-  const list=q.length<2?airports.filter(a=>a.size>=2).sort((a,b)=>km([c.lat,c.lng],[a.lat,a.lon])-km([c.lat,c.lng],[b.lat,b.lon])).slice(0,8)
-    :airports.filter(a=>a.id===q||a.iata===q||(a.name+" "+a.city).toUpperCase().includes(q)).sort((a,b)=>(b.id===q||b.iata===q)-(a.id===q||a.iata===q)||b.size-a.size).slice(0,20);
-  $("cList").innerHTML=list.map(a=>`<div class="row" data-chart="${esc(a.id)}"><b>${esc(a.iata||a.id)} / ${esc(a.id)}</b><br><small>${esc(a.name)}</small></div>`).join("")||(airports.length?"No airport found.":"Airports are still loading…");
+  const q=$("cq").value.trim().toUpperCase(),c=map.getCenter().wrap(),source=chartAirports.length?chartAirports:airports;
+  const exact=a=>a.id===q||a.k===q||a.iata===q;
+  const list=q.length<2?source.filter(a=>["large_airport","medium_airport"].includes(a.type)||a.size>=2)
+      .sort((a,b)=>km([c.lat,c.lng],[a.lat,a.lon])-km([c.lat,c.lng],[b.lat,b.lon])).slice(0,10)
+    :source.filter(a=>exact(a)||(a.name+" "+a.city+" "+a.cc).toUpperCase().includes(q))
+      .sort((a,b)=>(Number(exact(b))-Number(exact(a)))||((b.type==="large_airport")-(a.type==="large_airport"))||a.name.localeCompare(b.name)).slice(0,30);
+  $("cList").innerHTML=list.map(a=>`<div class="row" data-chart="${esc(a.k||a.id)}"><b>${esc(a.iata||a.id)} / ${esc(a.id)}</b><br><small>${esc(a.name)} · ${esc(a.city||a.cc||"")}</small></div>`).join("")||(source.length?"No airport found.":"Loading worldwide airport index…");
 }
 $("cq").oninput=chartList;
-$("cList").onclick=e=>{const t=e.target.closest("[data-chart]"),ap=t&&airports.find(a=>a.id===t.dataset.chart);if(ap){openSheet();showChart(ap)}};
-$("bCharts").onclick=()=>{openSheet("bCharts");chartList()};
+$("cList").onclick=e=>{const t=e.target.closest("[data-chart]"),ap=t&&chartAirports.find(a=>(a.k||a.id)===t.dataset.chart)||airports.find(a=>(a.k||a.id)===t?.dataset.chart);if(ap){openSheet();showChart(ap)}};
+$("bCharts").onclick=async()=>{openSheet("bCharts");chartList();try{await loadChartAirports();chartList()}catch(e){$("cList").innerHTML="Worldwide airport index unavailable. Showing the locally cached airport list instead.";chartList()}};
 
 /* ---- ACARS, refreshed live while open ---- */
 let acarsTimer=null;
@@ -2418,6 +2569,51 @@ loadWorld().then(async()=>{await tick();
   if(/^[0-9a-f]{6}$/.test(h)){if(!planes.get(h)){try{merge((await api("/api/find?q="+h)).ac)}catch(e){}}
     const a=planes.get(h);if(a){map.setView([a.lat,a.lon],8);$("panel").classList.remove("hide");selectPlane(a)}}
 });
+
+/* ---------- Weather & Climate Center ---------- */
+const envPanel=$("envCenter");
+let envCycloneMarkers=[];
+function envEscape(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+function envCode(code){
+ const labels={0:"Clear sky",1:"Mainly clear",2:"Partly cloudy",3:"Overcast",45:"Fog",48:"Depositing rime fog",
+  51:"Light drizzle",53:"Drizzle",55:"Dense drizzle",61:"Light rain",63:"Rain",65:"Heavy rain",
+  71:"Light snow",73:"Snow",75:"Heavy snow",80:"Rain showers",81:"Rain showers",82:"Violent rain showers",
+  95:"Thunderstorm",96:"Thunderstorm with hail",99:"Severe thunderstorm with hail"};
+ return labels[code]||"Conditions unavailable";
+}
+function envWindDir(d){return ["N","NNE","NE","ENE","E","ESE","SE","SSE","S","SSW","SW","WSW","W","WNW","NW","NNW"][Math.round((Number(d)||0)/22.5)%16]}
+function envMetric(label,value){return `<div class="envMetric"><small>${label}</small><b>${value}</b></div>`}
+async function loadEnvCenter(){
+ const c=map.getCenter(),lat=c.lat,lon=c.lng;
+ $("envCoords").textContent=`${lat.toFixed(2)}°, ${lon.toFixed(2)}°`;
+ $("envCurrent").textContent="Loading current conditions…";
+ $("envStorms").textContent="Loading active storm feed…";
+ $("envEnso").textContent="Loading latest climate index…";
+ const jobs=await Promise.allSettled([
+  api(`/api/environment?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}`),
+  api("/api/cyclones"),api("/api/enso")
+ ]);
+ if(jobs[0].status==="fulfilled"){
+  const j=jobs[0].value,c=j.current||{},u=j.current_units||{};
+  $("envCurrent").innerHTML=`<div class="envWeatherHero"><div class="envTemp">${c.temperature_2m??"—"}°</div><div class="envDesc"><b>${envCode(c.weather_code)}</b>Feels like ${c.apparent_temperature??"—"}°C · ${c.relative_humidity_2m??"—"}% humidity</div></div><div class="envMetrics">${envMetric("WIND",`${c.wind_speed_10m??"—"} ${u.wind_speed_10m||"km/h"} · ${envWindDir(c.wind_direction_10m)}`)}${envMetric("GUSTS",`${c.wind_gusts_10m??"—"} ${u.wind_gusts_10m||"km/h"}`)}${envMetric("CLOUD COVER",`${c.cloud_cover??"—"}%`)}${envMetric("VISIBILITY",c.visibility==null?"—":`${(c.visibility/1000).toFixed(1)} km`)}${envMetric("PRESSURE",`${c.pressure_msl??"—"} hPa`)}${envMetric("PRECIPITATION",`${c.precipitation??"—"} mm`)}</div><p class="envNote">Observation time: ${envEscape(c.time||"UTC time unavailable")} · Open-Meteo</p>`;
+ }else $("envCurrent").textContent="Current weather unavailable: "+jobs[0].reason.message;
+ if(jobs[1].status==="fulfilled"){
+  const j=jobs[1].value,storms=j.storms||[];
+  envCycloneMarkers.forEach(m=>map.removeLayer(m));envCycloneMarkers=[];
+  storms.forEach(s=>{const m=L.circleMarker([s.lat,s.lon],{radius:7,color:"#ffbd59",weight:2,fillColor:"#ff7a45",fillOpacity:.9}).bindTooltip(`${s.name} · ${s.classification||"Tropical system"}`);m.addTo(map);envCycloneMarkers.push(m)});
+  $("envStorms").innerHTML=storms.length?storms.map((s,i)=>`<div class="envStorm"><span class="envDot"></span><div><b>${envEscape(s.name)}</b><small>${envEscape(s.classification||"Tropical system")} · ${envEscape(s.intensity||"Intensity unavailable")}<br>${Number(s.lat).toFixed(1)}°, ${Number(s.lon).toFixed(1)}°${s.movement?` · moving ${envEscape(s.movement)} ${envEscape(s.speed||"")}`:""}</small></div><button data-env-lat="${s.lat}" data-env-lon="${s.lon}">Locate</button></div>`).join(""):`<div class="envLoading">No active NHC storms reported in this feed.</div>`;
+  $("envStorms").dataset.source=j.source||"NOAA NHC";
+ }else $("envStorms").textContent="Cyclone feed unavailable: "+jobs[1].reason.message;
+ if(jobs[2].status==="fulfilled"){
+  const j=jobs[2].value,l=j.latest||{};
+  $("envEnso").innerHTML=`<div class="envPhase">${envEscape(j.phase||"ENSO status unavailable")}</div><div class="envIndex"><div><small>${envEscape(j.index||"Oceanic Niño Index")} · ${envEscape(l.season||"")} ${l.year||""}</small><b>${l.oni==null?"—":Number(l.oni).toFixed(1)}°C</b></div><small>Latest 3-month ONI</small></div><p class="envNote">Latest NOAA CPC value. Recent observations: ${(j.recent||[]).slice(-4).map(x=>`${envEscape(x.season)} ${x.year}: ${Number(x.oni).toFixed(1)}`).join(" · ")}</p>`;
+ }else $("envEnso").textContent="ENSO index unavailable: "+jobs[2].reason.message;
+}
+$("bEnvCenter").onclick=()=>{envPanel.classList.remove("hide");$("weather").classList.add("hide");loadEnvCenter()};
+$("envClose").onclick=()=>envPanel.classList.add("hide");
+$("envRefresh").onclick=()=>loadEnvCenter();
+$("envStorms").addEventListener("click",e=>{const b=e.target.closest("[data-env-lat]");if(!b)return;map.setView([Number(b.dataset.envLat),Number(b.dataset.envLon)],5);});
+
 </script></body></html>
 '''
 
