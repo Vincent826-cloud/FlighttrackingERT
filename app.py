@@ -547,10 +547,16 @@ def navaids(bbox):
 
 
 def airport_layout(lat, lon):
-    """Runways, taxiways, terminals and gates mapped in OpenStreetMap."""
-    dy, dx = 0.036, 0.036 / max(0.2, math.cos(math.radians(lat)))
-    ql = ('[out:json][timeout:20][bbox:%.4f,%.4f,%.4f,%.4f];(way["aeroway"~"^(runway|taxiway|terminal|apron|hangar|parking_position)$"];'
-          'node["aeroway"~"^(gate|parking_position)$"];);out geom 9000;' % (lat - dy, lon - dx, lat + dy, lon + dx))
+    """Runways, taxiways, terminals, gates and airport facilities mapped in OpenStreetMap."""
+    dy = 0.055
+    dx = dy / max(0.2, math.cos(math.radians(lat)))
+    ql = ('[out:json][timeout:20][bbox:%.4f,%.4f,%.4f,%.4f];('
+          'way["aeroway"~"^(runway|taxiway|taxilane|terminal|apron|hangar|parking_position|helipad|control_tower|tower|fuel|fire_station)$"];'
+          'relation["aeroway"~"^(terminal|apron|hangar)$"];'
+          'node["aeroway"~"^(gate|parking_position|holding_position|helipad|windsock|control_tower|tower|fuel|fire_station|terminal)$"];'
+          'nwr["man_made"="tower"]["tower:type"="aircraft_control"];nwr["amenity"~"^(fire_station|fuel|police)$"];'
+          'way["building"~"^(hangar|terminal)$"];'
+          ');out geom 12000;' % (lat - dy, lon - dx, lat + dy, lon + dx))
     for server in ("https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"):
         try:
             j = fetch_json(server + "?data=" + urllib.parse.quote(ql), ttl=86400, gap=2, timeout=12)
@@ -562,9 +568,20 @@ def airport_layout(lat, lon):
     items = []
     for e in j.get("elements", []):
         t = e.get("tags", {})
-        pts = [[p["lat"], p["lon"]] for p in e.get("geometry", []) if p] or ([[e["lat"], e["lon"]]] if "lat" in e else [])
-        if pts:
-            items.append({"k": t.get("aeroway"), "ref": t.get("ref"), "name": t.get("name"), "pts": pts})
+        kind = t.get("aeroway")
+        if t.get("man_made") == "tower" or kind == "tower":
+            kind = "control_tower" if t.get("tower:type") == "aircraft_control" or t.get("service") == "aircraft_control" else None
+        kind = kind or t.get("amenity") or {"hangar": "hangar", "terminal": "terminal"}.get(t.get("building"))
+        if not kind:
+            continue
+        if e.get("type") == "relation":
+            shapes = [m.get("geometry") for m in e.get("members", []) if m.get("role") != "inner" and m.get("geometry")]
+        else:
+            shapes = [e.get("geometry") or ([e] if "lat" in e else [])]
+        for shape in shapes:
+            pts = [[p["lat"], p["lon"]] for p in shape if p]
+            if pts:
+                items.append({"k": kind, "ref": t.get("ref"), "name": t.get("name"), "pts": pts})
     return {"items": items}
 
 
@@ -917,7 +934,7 @@ button.on{background:linear-gradient(135deg,#ffe066,#ffb300);color:#1b1400;borde
 .badge{width:32px;height:32px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;border:2px solid #fff;flex:0 0 auto}
 .atc{display:flex;gap:10px;align-items:center;padding:9px 11px;margin-bottom:7px;border-radius:12px;background:rgba(255,255,255,.06);border:1px solid var(--edge);color:#e8edf5;text-decoration:none}
 .atc div{flex:1}.atc small{display:block;color:#9fb0cc;font-size:11px}.atc em{font-style:normal;font-weight:700;font-size:11px;color:#1b1400;background:#ffcc00;border-radius:999px;padding:5px 10px}
-.atc.main{justify-content:center;background:linear-gradient(135deg,#ffe066,#ffb300);color:#1b1400;font-weight:700;margin:0}
+.atc.main{justify-content:center;background:linear-gradient(135deg,#ffe066,#ffb300);color:#1b1400;font-weight:700;margin:0}.atc.main.hide{display:none}.how{margin-top:8px;font-size:12px}.how summary{cursor:pointer;font-weight:700;padding:4px 0}.how div{display:flex;gap:6px}.how input{flex:1;min-width:0}
 /* ---- phone-first layout, radar theme ---- */
 :root{--glass:rgba(3,10,7,.9);--edge:rgba(80,255,160,.18)}
 #dock{left:8px;right:8px;top:auto;bottom:calc(8px + env(safe-area-inset-bottom));max-width:600px;margin:0 auto;flex-direction:row;justify-content:safe center;gap:2px;padding:5px;max-height:none;overflow-x:auto;overflow-y:hidden;background:var(--glass);border:1px solid var(--edge);border-radius:20px;box-shadow:0 8px 28px #000a}
@@ -976,7 +993,7 @@ body.credits .leaflet-bottom{bottom:78px}
 #dock{justify-content:space-between!important;overflow:hidden}#dock .fab{flex:1 1 0;width:auto;min-width:0}
 #more{max-height:calc(100% - 175px)}.mgrid{display:grid;grid-template-columns:repeat(4,64px);gap:4px;margin-bottom:8px}.mgrid .fab{width:64px;height:62px;margin:0}.mgrid .fab svg{width:36px;height:36px;box-sizing:border-box;padding:6px;border-radius:50%;background:#000;color:#fff;box-shadow:0 0 0 1.5px #55605a}
 #filters{width:min(360px,calc(100% - 20px));box-sizing:border-box}#catAll{font-size:10px;padding:2px 8px;margin-left:6px}.cat{display:flex!important;align-items:center;gap:8px;background:#ffffff0d;border-radius:12px;padding:7px 9px;margin:0 0 6px!important;color:#fff!important}.cat>span{width:30px;height:30px;border-radius:50%;background:#000;display:flex;align-items:center;justify-content:center;flex:0 0 auto}.cat div{flex:1;min-width:0}.cat b{display:block;font-size:13px}.cat small{display:block;font-size:10px;color:#9fb0cc}.cat em{font-style:normal;font-weight:700;color:#6dffb0;font-size:13px}.cat button{font-size:10px;padding:3px 8px}.cat input{width:20px!important;height:20px;margin:0;accent-color:#37e28a}.cat:has(input:not(:checked)){opacity:.5}
-#chartView{position:fixed;inset:0;z-index:2150;background:#d9dde1;display:flex;flex-direction:column}#cvTop{display:flex;gap:6px;padding:8px;background:#04100a}#cvTop button{flex:1;font-size:13px;padding:8px 2px}#cvBody{flex:1;min-height:0;touch-action:none;overflow:hidden}#cvBody svg{width:100%;height:100%;display:block}#cvFoot{padding:8px 10px calc(8px + env(safe-area-inset-bottom));background:#04100a;color:#fff;font-size:12px}
+#chartView{position:fixed;inset:0;z-index:2150;background:#d9dde1;display:flex;flex-direction:column}#cvTop{display:flex;gap:6px;padding:8px;background:#04100a}#cvTop button{flex:1;font-size:13px;padding:8px 2px}#cvBody{flex:1;min-height:0;touch-action:none;overflow:hidden}#cvBody svg{width:100%;height:100%;display:block}#cvMine{display:flex;gap:6px;margin-top:7px}#cvMine button{flex:1;font-size:12px;padding:7px 4px}#cvMine button.hide{display:none}#cvFoot{padding:8px 10px calc(8px + env(safe-area-inset-bottom));background:#04100a;color:#fff;font-size:12px}
 .hide{display:none!important}
 </style></head><body>
 <div id="map"></div><canvas id="sky"></canvas>
@@ -992,7 +1009,7 @@ body.credits .leaflet-bottom{bottom:78px}
   <h4>Map type</h4><div id="types"><button data-map="hybrid"><i class="t-hybrid"></i>Hybrid</button><button data-map="satellite"><i class="t-satellite"></i>Satellite</button><button data-map="normal"><i class="t-normal"></i>Normal</button><button data-map="terrain"><i class="t-terrain"></i>Terrain</button><button data-map="silver"><i class="t-silver"></i>Silver</button><button data-map="dark"><i class="t-dark"></i>Dark</button><button data-map="aubergine"><i class="t-aubergine"></i>Night blue</button><button data-map="plain"><i class="t-plain"></i>Plain</button><button data-map="bw"><i class="t-bw"></i>Black & white</button></div>
   <button data-map="google" class="wide">Google hybrid (needs your API key)</button>
   <h4>Show on map</h4><div class="chips"><button id="bAtc" class="on">ATC & airports</button><button id="bNav">Navaids</button><button id="bNight">Day / night</button><button id="bMil">Military only</button></div>
-  <div class="cred" style="padding:0 0 8px">App version 17 · 29 Nov 2026</div><h4>Jump to</h4><select id="region"><option value="">Choose a region…</option><option value="25,10,1">Whole world</option><option value="14.5,121,7">Philippines</option><option value="8,108,5">Southeast Asia</option><option value="33,115,4">Asia</option><option value="50,10,5">Europe</option><option value="39,-96,4">United States</option><option value="15,-85,3">Americas</option><option value="25,52,5">Middle East</option><option value="-27,140,4">Australia</option><option value="3,22,3">Africa</option><option value="-18,-58,3">South America</option></select>
+  <div class="cred" style="padding:0 0 8px">App version 21 · 30 Nov 2026</div><h4>Jump to</h4><select id="region"><option value="">Choose a region…</option><option value="25,10,1">Whole world</option><option value="14.5,121,7">Philippines</option><option value="8,108,5">Southeast Asia</option><option value="33,115,4">Asia</option><option value="50,10,5">Europe</option><option value="39,-96,4">United States</option><option value="15,-85,3">Americas</option><option value="25,52,5">Middle East</option><option value="-27,140,4">Australia</option><option value="3,22,3">Africa</option><option value="-18,-58,3">South America</option></select>
  </div>
  <div data-pane="data" class="hide"><h4>Position sources</h4><div id="srcs"><label class="check"><input type="checkbox" value="adsb" checked> ADS-B</label><label class="check"><input type="checkbox" value="mlat" checked> MLAT</label><label class="check"><input type="checkbox" value="adsc" checked> ADS-C (satellite link)</label><label class="check"><input type="checkbox" value="tisb" checked> TIS-B / ADS-R</label><label class="check"><input type="checkbox" value="other" checked> Other</label></div>
   <h4>Connection</h4><div id="conn" class="cred" style="padding:0">Connecting…</div></div>
@@ -1025,7 +1042,7 @@ body.credits .leaflet-bottom{bottom:78px}
 </div>
 <div id="alerts" class="box hide"></div>
 <div id="side" class="box hide"></div><div id="toast" class="box hide"></div>
-<div id="v3d" class="hide"></div><button id="b3dx" class="hide">✕ Close 3D</button><div id="player" class="box hide"><div id="rInfo"></div><div><button id="rPlay">⏸</button><input id="rSeek" type="range" step="1"><button id="rSpeed">60×</button><button id="rClose">✕</button></div></div><div id="chartView" class="hide"><div id="cvTop"><button id="cvClose">✕</button><button id="cvOut">－</button><button id="cvIn">＋</button><button id="cvSave">⬇ Save</button><button id="cvMap">🗺 On map</button></div><div id="cvBody"></div><div id="cvFoot"><span id="cvStat"></span> <button id="cvRetry" class="hide">↻ Retry</button> <span id="cvOfficial"></span></div></div><div id="viewer" class="hide"><img id="vImg" alt="Aircraft photo"><p id="vText"></p><div><button id="vSave">⬇ Download</button><button id="vShare">Share</button><button id="vDelete">🗑 Delete</button><button id="vClose">✕ Close</button></div></div><div id="chartBar" class="box hide"><div id="chartStat"></div><div><button id="cRetry" class="hide">↻ Retry</button><button id="cInfo">ℹ Runways & taxiways</button><button id="bChartX">✕ Close chart</button></div></div>
+<div id="v3d" class="hide"></div><button id="b3dx" class="hide">✕ Close 3D</button><div id="player" class="box hide"><div id="rInfo"></div><div><button id="rPlay">⏸</button><input id="rSeek" type="range" step="1"><button id="rSpeed">60×</button><button id="rClose">✕</button></div></div><div id="chartView" class="hide"><div id="cvTop"><button id="cvClose">✕</button><button id="cvOut">－</button><button id="cvIn">＋</button><button id="cvSave">⬇ Save</button><button id="cvMap">🗺 On map</button></div><div id="cvBody"></div><div id="cvFoot"><span id="cvStat"></span> <button id="cvRetry" class="hide">↻ Retry</button> <span id="cvOfficial"></span><div id="cvMine"><button id="cvAdd">＋ Add my chart</button><button id="cvSwap" class="hide"></button><button id="cvDrop" class="hide">🗑 Remove mine</button><input id="cvFile" type="file" accept="image/*" hidden></div></div></div><div id="viewer" class="hide"><img id="vImg" alt="Aircraft photo"><p id="vText"></p><div><button id="vSave">⬇ Download</button><button id="vShare">Share</button><button id="vDelete">🗑 Delete</button><button id="vClose">✕ Close</button></div></div><div id="chartBar" class="box hide"><div id="chartStat"></div><div><button id="cRetry" class="hide">↻ Retry</button><button id="cInfo">ℹ Runways & taxiways</button><button id="bChartX">✕ Close chart</button></div></div>
 <div id="ar" class="hide"><video id="arVideo" autoplay playsinline muted></video><canvas id="arCanvas"></canvas><button id="arClose">✕ Close AR</button><div id="arInfo"></div><div id="arFlash"></div><button id="arShot" aria-label="Take a shot"><i></i><span>Shots</span></button><button id="arFolder">📁 Aircraft Photos</button></div>
 <button id="bInfo" aria-label="Map data credits">ⓘ</button>
 <script>
@@ -1726,13 +1743,36 @@ function airportAt(p){
 }
 
 /* ---- ATC positions + LiveATC ---- */
+const liveSaved=id=>{const u=store.get("live_"+id)||"";return liveOk(u)?u:""};
+function liveOk(u){try{const x=new URL(u);return x.protocol==="https:"&&/^(www\.)?liveatc\.net$/.test(x.hostname)&&/\.php$/.test(x.pathname)}catch(e){return false}}
+/* LiveATC always runs in its own window, so the sound keeps going while the map is used */
+function openLive(url){
+  const installed=matchMedia("(display-mode: standalone)").matches;
+  if(/Android/i.test(navigator.userAgent)){
+    if(installed){const a=document.createElement("a");a.href=`intent://${url.slice(8)}#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=${encodeURIComponent(url)};end`;a.click()}
+    else window.open(url,"_blank","noopener");
+    return;
+  }
+  const w=Math.max(420,Math.round(screen.availWidth/2)),win=window.open(url,"liveatc",`popup=yes,width=${w},height=${screen.availHeight},left=${(screen.availLeft||0)+screen.availWidth-w},top=0`);
+  if(win)win.opener=null;else toast("Chrome blocked the window. Allow pop-ups for this site.");
+}
+document.addEventListener("click",e=>{
+  const live=e.target.closest?.("[data-live]");if(live){e.preventDefault();return openLive(live.getAttribute("href"))}
+  const keep=e.target.closest?.("[data-keep]");if(!keep)return;const id=keep.dataset.keep,input=keep.parentElement.querySelector("input"),url=input.value.trim();
+  if(url&&!liveOk(url))return toast("Paste a player page link that starts with https://www.liveatc.net/");
+  store.set("live_"+id,url);const mine=keep.closest(".sec").querySelector("[data-mine]");mine.classList.toggle("hide",!url);if(url)mine.setAttribute("href",url);toast(url?"Channel saved. Tap Play my channel.":"Saved channel removed.");
+});
 const ATC_POS=[["Tower",/TWR|TOWER/],["Ground",/GND|GROUND|GRND/],["Approach",/APP|ARR|RADAR|TRACON/],["Departure",/DEP/],["Clearance",/CLD|CLNC|CLEARANCE|DEL/],["ATIS",/ATIS/]];
 function atcHtml(ap){
   const url="https://www.liveatc.net/search/?icao="+encodeURIComponent(ap.id),groups=new Map(ATC_POS.map(p=>[p[0],[]]));
   for(const[type,desc,mhz]of ap.freq){const t=(type+" "+desc).toUpperCase(),hit=ATC_POS.find(p=>p[1].test(type.toUpperCase()))||ATC_POS.find(p=>p[1].test(t)),name=hit?hit[0]:"Other";
     if(!groups.has(name))groups.set(name,[]);groups.get(name).push([desc||type,mhz])}
-  const cards=[...groups].filter(g=>g[1].length).map(([name,list])=>`<a class="atc" href="${url}" target="_blank" rel="noopener"><span>🎧</span><div><b>${esc(name)}</b>${list.map(([d,m])=>`<small>${esc(m)} MHz · ${esc(d)}</small>`).join("")}</div><em>Listen</em></a>`).join("");
-  return `<div class="sec"><h4>ATC · LiveATC audio</h4>${cards||'<p>No listed frequency for this airport.</p>'}<a class="atc main" href="${url}" target="_blank" rel="noopener">▶ Open ${esc(ap.id)} on LiveATC</a><div class="cred" style="padding:6px 0 0">Audio plays on LiveATC.net (their terms do not allow playing it inside other apps). Pick the channel there. Not every airport has a feed.</div></div>`;
+  const cards=[...groups].filter(g=>g[1].length).map(([name,list])=>`<a class="atc" data-live href="${url}" target="_blank" rel="noopener"><span>🎧</span><div><b>${esc(name)}</b>${list.map(([d,m])=>`<small>${esc(m)} MHz · ${esc(d)}</small>`).join("")}</div><em>Listen</em></a>`).join("");
+  const mine=liveSaved(ap.id);
+  return `<div class="sec"><h4>ATC · LiveATC audio</h4><a class="atc main${mine?"":" hide"}" data-mine data-live href="${esc(mine||url)}" target="_blank" rel="noopener" style="margin-bottom:7px">▶ Play my ${esc(ap.id)} channel</a>${cards||'<p>No listed frequency for this airport.</p>'}<a class="atc main" data-live href="${url}" target="_blank" rel="noopener">🎧 Find ${esc(ap.id)} channels on LiveATC</a>
+  <details class="how"><summary>Listen in split screen</summary><p><b>Android:</b> tap Listen and start the channel on LiveATC. Open Recent apps, tap the Chrome icon, choose Split screen, then pick FlighttrackingERT. Steps differ a little between phones. It works best when this app is installed on your home screen.</p><p><b>Computer:</b> Listen opens LiveATC in a window on the right side.</p></details>
+  <details class="how"><summary>Save my channel for one-tap play</summary><p>On LiveATC, copy the link of the channel's player page and paste it here.</p><div><input type="url" placeholder="https://www.liveatc.net/…" value="${esc(mine)}"><button type="button" data-keep="${esc(ap.id)}">Save</button></div></details>
+  <div class="cred" style="padding:6px 0 0">Audio plays on LiveATC.net, not inside this app (their terms do not allow that). Not every airport has a feed.</div></div>`;
 }
 
 /* ---- route lines for all aircraft ---- */
@@ -1943,21 +1983,30 @@ function drawChart(items){
     const centre=[i.pts.reduce((t,p)=>t+p[0],0)/i.pts.length,i.pts.reduce((t,p)=>t+p[1],0)/i.pts.length];
     if(k==="runway"&&i.ref)tag(i.pts.length<3?centre:mid,"RWY "+i.ref,"rwy",11);
     if(k==="terminal"&&i.name)tag(centre,i.name,"term",13);
-    if(k==="taxiway"&&i.ref){const seen=placed[i.ref]||(placed[i.ref]=[]);if(!seen.some(p=>km(p,mid)<.35)){seen.push(mid);tag(mid,i.ref,"twy",14)}}}
+    const letter=k==="taxiway"&&twyRef(i);if(letter){const seen=placed[letter]||(placed[letter]=[]);if(!seen.some(p=>km(p,mid)<.35)){seen.push(mid);tag(mid,letter,"twy",14)}}}
   chartRelabel=()=>{for(const l of labels)if(map.getZoom()>=l.min)chartLayer.addLayer(l.m);else chartLayer.removeLayer(l.m)};
   map.on("zoomend",chartRelabel);chartRelabel();return all;
 }
+function osmItems(elements){
+  const out=[];
+  for(const e of elements){const t=e.tags||{};let k=t.aeroway;
+    if(t.man_made==="tower"||k==="tower")k=t["tower:type"]==="aircraft_control"||t.service==="aircraft_control"?"control_tower":undefined;
+    k=k||t.amenity||{hangar:"hangar",terminal:"terminal"}[t.building];if(!k)continue;
+    const shapes=e.type==="relation"?(e.members||[]).filter(m=>m.role!=="inner"&&m.geometry).map(m=>m.geometry):[e.geometry||(e.lat!==undefined?[e]:[])];
+    for(const g of shapes){const pts=g.filter(Boolean).map(p=>[p.lat,p.lon]);if(pts.length)out.push({k,ref:t.ref,name:t.name,pts})}}
+  return out;
+}
 /* ask OpenStreetMap straight from the phone; shared cloud servers are often refused or slow */
 async function osmLayout(ap,signal){
-  const key="chart2_"+ap.id;try{const c=JSON.parse(store.get(key)||"null");if(c&&Date.now()-c.at<7*864e5)return c.items}catch(e){}
-  const dy=.036,dx=dy/Math.max(.2,Math.cos(ap.lat*Math.PI/180)),bb=[ap.lat-dy,ap.lon-dx,ap.lat+dy,ap.lon+dx].map(v=>v.toFixed(4)).join(",");
-  const ql=`[out:json][timeout:20][bbox:${bb}];(way["aeroway"~"^(runway|taxiway|terminal|apron|hangar|parking_position)$"];node["aeroway"~"^(gate|parking_position)$"];);out geom 9000;`;
+  const key="chart3_"+ap.id;try{const c=JSON.parse(store.get(key)||"null");if(c&&Date.now()-c.at<7*864e5)return c.items}catch(e){}
+  const dy=.055,dx=dy/Math.max(.2,Math.cos(ap.lat*Math.PI/180)),bb=[ap.lat-dy,ap.lon-dx,ap.lat+dy,ap.lon+dx].map(v=>v.toFixed(4)).join(",");
+  const ql=`[out:json][timeout:20][bbox:${bb}];(way["aeroway"~"^(runway|taxiway|taxilane|terminal|apron|hangar|parking_position|helipad|control_tower|tower|fuel|fire_station)$"];relation["aeroway"~"^(terminal|apron|hangar)$"];node["aeroway"~"^(gate|parking_position|holding_position|helipad|windsock|control_tower|tower|fuel|fire_station|terminal)$"];nwr["man_made"="tower"]["tower:type"="aircraft_control"];nwr["amenity"~"^(fire_station|fuel|police)$"];way["building"~"^(hangar|terminal)$"];);out geom 12000;`;
   let items=null;
   for(const server of["https://overpass-api.de/api/interpreter","https://overpass.kumi.systems/api/interpreter",null]){
     const one=new AbortController(),stop=()=>one.abort(),timer=setTimeout(stop,server?18000:25000);signal.addEventListener("abort",stop);
     try{
       if(server){const r=await fetch(server,{method:"POST",body:new URLSearchParams({data:ql}),signal:one.signal});if(!r.ok)throw new Error(r.status);const j=await r.json();
-        items=(j.elements||[]).map(e=>({k:e.tags?.aeroway,ref:e.tags?.ref,name:e.tags?.name,pts:e.geometry?e.geometry.filter(Boolean).map(p=>[p.lat,p.lon]):e.lat!==undefined?[[e.lat,e.lon]]:[]}))}
+        items=osmItems(j.elements||[])}
       else{const r=await fetch(`/api/layout?lat=${ap.lat}&lon=${ap.lon}`,{signal:one.signal});if(!r.ok)throw new Error(r.status);items=(await r.json()).items}
     }catch(e){items=null}finally{clearTimeout(timer);signal.removeEventListener("abort",stop)}
     if(items||signal.aborted)break;
@@ -1965,6 +2014,21 @@ async function osmLayout(ap,signal){
   if(!items)throw new Error("busy");
   if(items.length){const text=JSON.stringify({at:Date.now(),items});if(text.length<600000)store.set(key,text)}
   return items;
+}
+async function osmBuildings(ap,signal){
+  const key="bld_"+ap.id;try{const c=JSON.parse(store.get(key)||"null");if(c&&Date.now()-c.at<7*864e5)return c.items}catch(e){}
+  const dy=.055,dx=dy/Math.max(.2,Math.cos(ap.lat*Math.PI/180)),bb=[ap.lat-dy,ap.lon-dx,ap.lat+dy,ap.lon+dx].map(v=>v.toFixed(4)).join(",");
+  const ql=`[out:json][timeout:20][bbox:${bb}];(way["aeroway"="aerodrome"];relation["aeroway"="aerodrome"];)->.d;.d map_to_area->.a;(way(area.a)["building"];relation(area.a)["building"];);out geom 4000;`;
+  for(const server of["https://overpass-api.de/api/interpreter","https://overpass.kumi.systems/api/interpreter"]){
+    const one=new AbortController(),stop=()=>one.abort(),timer=setTimeout(stop,20000);signal.addEventListener("abort",stop);
+    try{const r=await fetch(server,{method:"POST",body:new URLSearchParams({data:ql}),signal:one.signal});if(!r.ok)throw new Error(r.status);const items=[];
+      for(const e of(await r.json()).elements||[]){const t=e.tags||{};if(!t.building||t.aeroway)continue;
+        const shapes=e.type==="relation"?(e.members||[]).filter(m=>m.role!=="inner"&&m.geometry).map(m=>m.geometry):[e.geometry||[]];
+        for(const g of shapes){const pts=g.filter(Boolean).map(p=>[p.lat,p.lon]);if(pts.length>2)items.push({k:/terminal/i.test(t.name||"")?"terminal":"building",name:t.name,pts})}}
+      const text=JSON.stringify({at:Date.now(),items});if(items.length&&text.length<600000)store.set(key,text);return items;
+    }catch(e){if(signal.aborted)break}finally{clearTimeout(timer);signal.removeEventListener("abort",stop)}
+  }
+  return[];
 }
 async function mapChart(ap){
   closeChart();closePanel();const seq=chartSeq;chartAp=ap;chartData={items:[],runways:[]};chartAbort=new AbortController();
@@ -1980,7 +2044,7 @@ async function mapChart(ap){
 }
 function chartInfo(){
   const ap=chartAp;if(!ap)return;const of=k=>chartData.items.filter(i=>i.k===k),uniq=l=>[...new Set(l.filter(Boolean))].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}));
-  const twy=uniq(of("taxiway").map(i=>i.ref)),term=uniq(of("terminal").map(i=>i.name)),gates=uniq(of("gate").map(i=>i.ref));
+  const twy=uniq(of("taxiway").map(twyRef)),term=uniq(of("terminal").map(i=>i.name)),gates=uniq(of("gate").map(i=>i.ref));
   const rw=chartData.runways.map(r=>`<div class="row"><b>Runway ${val(r.a)}/${val(r.b)}</b><br><small>${val(r.len," ft")} long · ${val(r.wid," ft")} wide · surface ${val(r.surf)}</small></div>`).join("");
   const list=(title,l)=>`<h4>${title} (${l.length})</h4><p>${l.length?l.map(esc).join(" · "):"Not available."}</p>`;
   side(`<h4>${esc(ap.iata||ap.id)} · ${esc(ap.name)}</h4>${rw||"<p>No runway details.</p>"}${list("Taxiways",twy)}${list("Terminals",term)}${list("Gates",gates)}<div class="cred" style="padding:0">Sources: OurAirports and OpenStreetMap. May be incomplete. Not for navigation.</div>`);
@@ -2137,24 +2201,47 @@ $("arFolder").onclick=()=>{closeAR();openSheet("bPhotos");renderPhotos()};
 $("bPhotos").onclick=()=>{openSheet("bPhotos");renderPhotos()};
 
 /* ---- paper-style airport chart, drawn by this app from open data ---- */
-function chartSvg(ap,items,rows){
+const PHONETIC="Alpha Bravo Charlie Delta Echo Foxtrot Golf Hotel India Juliett Kilo Lima Mike November Oscar Papa Quebec Romeo Sierra Tango Uniform Victor Whiskey Xray Yankee Zulu".split(" ");
+function twyRef(i){
+  if(i.ref)return String(i.ref).toUpperCase().slice(0,6);
+  const m=/^(?:taxiway|twy)\s+([a-z]+)\s*(\d{0,2})$/i.exec(String(i.name||"").trim());if(!m)return"";
+  const word=PHONETIC.findIndex(w=>w.toLowerCase()===m[1].toLowerCase().replace(/^juliet$/,"juliett"));
+  return word>=0?String.fromCharCode(65+word)+m[2]:m[1].length<=2?(m[1]+m[2]).toUpperCase():"";
+}
+const spoken=ref=>String(ref).replace(/[A-Z]|\d+/g,c=>(/\d/.test(c)?c:PHONETIC[c.charCodeAt(0)-65])+" ").trim();
+const FACILITY={control_tower:["TWR","Control tower"],fire_station:["FIRE","Fire and rescue"],fuel:["FUEL","Fuel"],police:["POL","Police"],helipad:["H","Helipad"],windsock:["WS","Windsock"],hangar:["HGR","Hangar"],cargo:["CGO","Cargo"]};
+function termName(ap,i){
+  const raw=String(i.name||(i.ref?"Terminal "+i.ref:"")).trim(),num=/\bterminal\s*(\d{1,2}[a-z]?|[a-z])\b/i.exec(raw)||/^t\s?(\d{1,2})$/i.exec(raw);
+  if(num)return"TERMINAL "+num[1].toUpperCase();
+  const short=raw.split(ap.name).join("").replace(/^[\s\-–,:()]+|[\s\-–,:()]+$/g,"")||raw;return short.toUpperCase().slice(0,40);
+}
+function chartSvg(ap,items,rows,zoom=1){
   const rad=Math.PI/180,k=Math.cos(ap.lat*rad),m=p=>[(p[1]-ap.lon)*111320*k,-(p[0]-ap.lat)*110540];
   const lines=rows.filter(r=>r.line).map(r=>({r,pts:r.line}));
   const osmRw=lines.length?[]:items.filter(i=>i.k==="runway").map(i=>({r:{a:(i.ref||"").split("/")[0],b:(i.ref||"").split("/")[1],len:null,wid:null},pts:i.pts}));
   const runways=[...lines,...osmRw];
-  let core=[...runways.flatMap(r=>r.pts),...items.filter(i=>["taxiway","terminal","apron","hangar"].includes(i.k)).flatMap(i=>i.pts)].map(m);
+  /* keep only what belongs to the airfield: city fire stations or fuel pumps nearby are left out */
+  const field=[...runways.flatMap(r=>r.pts),...items.filter(i=>["taxiway","taxilane","apron","terminal"].includes(i.k)).flatMap(i=>i.pts)].map(m);
+  const near=i=>{const q=m(i.pts[0]);return field.some(p=>Math.abs(p[0]-q[0])<350&&Math.abs(p[1]-q[1])<350)};
+  items=items.filter(i=>!["hangar","fuel","fire_station","police"].includes(i.k)||near(i));
+  const strip=runways.flatMap(r=>{const a=m(r.pts[0]),b=m(r.pts[r.pts.length-1]),n=Math.max(1,Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])/400));return Array.from({length:n+1},(_,j)=>[a[0]+(b[0]-a[0])*j/n,a[1]+(b[1]-a[1])*j/n])});
+  const close=p=>!strip.length||strip.some(q=>Math.hypot(p[0]-q[0],p[1]-q[1])<2200);
+  let core=[...runways.flatMap(r=>r.pts).map(m),...items.filter(i=>["taxiway","terminal","apron","hangar","gate","parking_position"].includes(i.k)).flatMap(i=>i.pts).map(m).filter(close)];
   if(core.length<2)return null;
   const span=i=>Math.max(...core.map(p=>p[i]))-Math.min(...core.map(p=>p[i])),turn=span(0)>span(1)*1.2,rot=p=>turn?[p[1],-p[0]]:p;
   core=core.map(rot);
   const xs=core.map(p=>p[0]),ys=core.map(p=>p[1]),x0=Math.min(...xs),x1=Math.max(...xs),y0=Math.min(...ys),y1=Math.max(...ys),bw=Math.max(300,x1-x0),bh=Math.max(300,y1-y0);
   const freq=(ap.freq||[]).slice(0,12),fRows=Math.ceil(freq.length/4),top=112+fRows*50,W=1000,H=Math.round(Math.max(750,Math.min(1350,(W-140)*bh/bw+140)));
   const sc=Math.min((W-150)/bw,(H-150)/bh),xy=p=>{const q=rot(m(p));return[W/2+(q[0]-(x0+x1)/2)*sc,top+H/2+(q[1]-(y0+y1)/2)*sc]},path=pts=>pts.map((p,i)=>{const q=xy(p);return(i?"L":"M")+q[0].toFixed(1)+" "+q[1].toFixed(1)}).join("");
-  const used=[],free=(x,y,w,h)=>{if(x-w/2<6||x+w/2>W-6||y-h/2<top+4||y+h/2>top+H-4)return false;if(used.some(u=>Math.abs(u[0]-x)<(u[2]+w)/2&&Math.abs(u[1]-y)<(u[3]+h)/2))return false;used.push([x,y,w,h]);return true};
-  const T=(x,y,t,size,extra="")=>`<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" font-size="${size}" text-anchor="middle" dominant-baseline="central" ${extra}>${esc(t)}</text>`;
+  const u_=1.35/Math.sqrt(zoom),sz=v=>(v*u_).toFixed(2);
+  const used=[],free=(x,y,w,h)=>{w*=u_;h*=u_;if(x-w/2<6||x+w/2>W-6||y-h/2<top+4||y+h/2>top+H-4)return false;if(used.some(u=>Math.abs(u[0]-x)<(u[2]+w)/2&&Math.abs(u[1]-y)<(u[3]+h)/2))return false;used.push([x,y,w,h]);return true};
+  const T=(x,y,t,size,extra="")=>`<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" font-size="${(+size).toFixed(2)}" text-anchor="middle" dominant-baseline="central" ${extra}>${esc(t)}</text>`;
   const halo='font-weight="700" stroke="#fff" stroke-width="4" paint-order="stroke"';
   let shapes="",labels="";const of=n=>items.filter(i=>i.k===n&&i.pts.length);
   for(const i of of("apron"))shapes+=`<path d="${path(i.pts)}Z" fill="#d6d6d6"/>`;
+  for(const i of of("taxilane"))shapes+=`<path d="${path(i.pts)}" fill="none" stroke="#c9c9c9" stroke-width="${Math.max(1.5,10*sc).toFixed(1)}"/>`;
   for(const i of of("taxiway"))shapes+=`<path d="${path(i.pts)}" fill="none" stroke="#b9b9b9" stroke-width="${Math.max(4,23*sc).toFixed(1)}" stroke-linejoin="round" stroke-linecap="round"/>`;
+  for(const i of of("building"))shapes+=`<path d="${path(i.pts)}Z" fill="#4a4a4a"/>`;
   for(const i of of("hangar"))shapes+=`<path d="${path(i.pts)}Z" fill="#555"/>`;
   for(const i of of("terminal"))shapes+=`<path d="${path(i.pts)}Z" fill="#111"/>`;
   for(const{r,pts}of runways){const wid=Math.max(9,(Number(r.wid)*.3048||45)*sc);shapes+=`<path d="${path(pts)}" fill="none" stroke="#000" stroke-width="${wid.toFixed(1)}"/>`;
@@ -2163,11 +2250,37 @@ function chartSvg(ap,items,rows){
     if(Number(r.len)){let ang=Math.atan2(u[1],u[0])/rad;if(ang>90)ang-=180;if(ang<-90)ang+=180;const f=.38,x=a[0]+(b[0]-a[0])*f-u[1]*(wid/2+12),y=a[1]+(b[1]-a[1])*f+u[0]*(wid/2+12);used.push([x,y,90,30]);
       labels+=T(x,y,`${Number(r.len).toLocaleString()}' (${Math.round(r.len*.3048).toLocaleString()} m)`,15,`${halo} transform="rotate(${ang.toFixed(1)} ${x.toFixed(1)} ${y.toFixed(1)})"`)}}
   const centre=pts=>{const q=pts.map(xy);return[q.reduce((t,p)=>t+p[0],0)/q.length,q.reduce((t,p)=>t+p[1],0)/q.length]};
-  for(const i of of("terminal")){if(!i.name)continue;const[x,y]=centre(i.pts),t=i.name.toUpperCase().slice(0,28),w=t.length*7.6+10;if(free(x,y,w,20))labels+=`<rect x="${(x-w/2).toFixed(1)}" y="${(y-10).toFixed(1)}" width="${w.toFixed(1)}" height="20" fill="#fff" stroke="#000"/>`+T(x,y,t,12,'font-weight="800"')}
-  const placed={};
-  for(const i of[...of("taxiway")].sort((a,b)=>b.pts.length-a.pts.length)){if(!i.ref)continue;const[x,y]=xy(i.pts[Math.floor(i.pts.length/2)]),w=i.ref.length*8+8,seen=placed[i.ref]||(placed[i.ref]=[]);
-    if(seen.some(p=>Math.hypot(p[0]-x,p[1]-y)<190)||!free(x,y,w+4,20))continue;seen.push([x,y]);labels+=`<rect x="${(x-w/2).toFixed(1)}" y="${(y-8.5).toFixed(1)}" width="${w}" height="17" rx="2" fill="#fff" stroke="#000" stroke-width="1.2"/>`+T(x,y,i.ref,12.5,'font-weight="800"')}
-  for(const i of[...of("parking_position"),...of("gate")]){if(!i.ref||i.ref.length>5)continue;const[x,y]=xy(i.pts[i.pts.length-1]);if(!free(x,y,19,19))continue;labels+=`<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="9" fill="#fff" stroke="#000"/>`+T(x,y,i.ref,i.ref.length>3?6.5:8.5)}
+  const box=(x,y,t,size,dark=false,round=2)=>{const w=(t.length*size*.66+9),h=size+6;if(!free(x,y,w+3,h+3))return false;
+    labels+=`<rect x="${(x-w*u_/2).toFixed(2)}" y="${(y-h*u_/2).toFixed(2)}" width="${sz(w)}" height="${sz(h)}" rx="${sz(round)}" fill="${dark?"#111":"#fff"}" stroke="${dark?"#fff":"#000"}" stroke-width="${sz(1.2)}"/>`+T(x,y,t,size*u_,`font-weight="800"${dark?' fill="#fff"':""}`);return true};
+  /* named buildings get a call-out in open space, with a pointer line to the building itself */
+  let busy=null;
+  const occupied=()=>{if(busy)return busy;busy=[];for(const i of[...runways.map(r=>({pts:r.pts})),...items.filter(i=>["taxiway","apron","terminal","hangar","building"].includes(i.k))]){const q=i.pts.map(xy);
+    for(let j=0;j<q.length;j++){const a=q[j],b=q[j+1]||a,n=Math.max(1,Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])/9));for(let t=0;t<n;t++)busy.push([a[0]+(b[0]-a[0])*t/n,a[1]+(b[1]-a[1])*t/n])}}return busy};
+  const callout=(x,y,t,size)=>{const w=t.length*size*.66+12,h=size+9;
+    for(const r of[60,95,140,190,250,320])for(const a of[180,0,210,-30,150,30,240,-60,120,60,270,90]){
+      const cx=x+Math.cos(a*Math.PI/180)*(r+w/2*Math.abs(Math.cos(a*Math.PI/180)))*u_,cy=y+Math.sin(a*Math.PI/180)*r*u_,hw=w*u_/2,hh=h*u_/2;
+      if(occupied().some(p=>Math.abs(p[0]-cx)<hw+3&&Math.abs(p[1]-cy)<hh+3)||!free(cx,cy,w+4,h+4))continue;
+      labels+=`<path d="M${cx.toFixed(1)} ${cy.toFixed(1)}L${x.toFixed(1)} ${y.toFixed(1)}" stroke="#000" stroke-width="${sz(1.3)}"/><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${sz(3.2)}" fill="#fff" stroke="#000" stroke-width="${sz(1.3)}"/><rect x="${(cx-hw).toFixed(1)}" y="${(cy-hh).toFixed(1)}" width="${sz(w)}" height="${sz(h)}" fill="#fff" stroke="#000" stroke-width="${sz(1.6)}"/>`+T(cx,cy,t,size*u_,'font-weight="800"');return true}
+    return box(x,y,t,size,true)};
+  const termNames=new Set();
+  for(const i of[...of("terminal")].sort((a,b)=>b.pts.length-a.pts.length)){const name=termName(ap,i);if(!name||termNames.has(name))continue;const[x,y]=centre(i.pts);
+    if(callout(x,y,name,13))termNames.add(name)}
+  const apronNames=new Set();
+  for(const i of of("apron")){const name=String(i.name||"").toUpperCase().slice(0,32);if(name&&!apronNames.has(name)&&box(...centre(i.pts),name,9.5))apronNames.add(name)}
+  /* facilities */
+  const found={},called=new Set(),facility=(kind,i)=>{const[x,y]=centre(i.pts);(found[kind]=found[kind]||[]).push(i.name||"");
+    if(kind==="helipad")return box(x,y,"H",10,true,9);
+    const named=kind==="hangar"||kind==="cargo",text=String(named&&i.name?i.name:FACILITY[kind][1]).toUpperCase().slice(0,30);
+    if(kind==="hangar"&&zoom<1.5&&!i.name||called.has(text)&&zoom<2.5)return;if(callout(x,y,text,10.5))called.add(text)};
+  for(const kind of["control_tower","fire_station","fuel","police","helipad","windsock","hangar"])for(const i of of(kind))facility(kind,i);
+  for(const i of[...of("terminal"),...of("hangar"),...of("apron")])if(/cargo/i.test(i.name||""))facility("cargo",i);
+  const placed={},twyRefs=new Set();
+  for(const i of[...of("taxiway")].sort((a,b)=>b.pts.length-a.pts.length)){const ref=twyRef(i);if(!ref)continue;twyRefs.add(ref);
+    const seen=placed[ref]||(placed[ref]=[]),n=i.pts.length,spots=n>2?[Math.floor(n/2),Math.floor(n/4),Math.floor(n*3/4)]:[-1];
+    for(const at of spots){const q=at<0?centre([i.pts[0],i.pts[n-1]]):xy(i.pts[at]);if(seen.some(p=>Math.hypot(p[0]-q[0],p[1]-q[1])<190*u_))break;if(box(q[0],q[1],ref,13)){seen.push(q);break}}}
+  for(const i of of("holding_position")){const[x,y]=xy(i.pts[0]);labels+=`<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${sz(3)}" fill="#000"/>`}
+  for(const i of[...of("gate"),...of("parking_position")]){if(!i.ref||i.ref.length>5)continue;const[x,y]=xy(i.pts[i.pts.length-1]);if(!free(x,y,20,20))continue;const gate=i.k==="gate";
+    labels+=`<circle cx="${x.toFixed(2)}" cy="${y.toFixed(2)}" r="${sz(9.5)}" fill="${gate?"#fff":"#eee"}" stroke="#000" stroke-width="${sz(gate?1.5:.8)}"/>`+T(x,y,i.ref,(i.ref.length>3?6.5:8.5)*u_,gate?'font-weight="800"':"")}
   /* north arrow, scale bar, frame */
   const nx=W-50,ny=top+60;labels+=`<g transform="rotate(${turn?-90:0} ${nx} ${ny})"><path d="M${nx} ${ny-32}L${nx+10} ${ny+18}L${nx} ${ny+8}L${nx-10} ${ny+18}Z" fill="#000"/></g>`+T(nx,ny+40,"TRUE N",11,halo);
   const metres=[1000,500,200,100,50].find(v=>v*sc<=220)||50,bar=metres*sc,sy=top+H-26;labels+=`<path d="M24 ${sy-7}v14M24 ${sy}h${bar}M${24+bar} ${sy-7}v14M${24+bar/2} ${sy-4}v8" stroke="#000" stroke-width="2.5" fill="none"/>`+T(24+bar/2,sy-16,`${metres} m (${Math.round(metres*3.28084).toLocaleString()} ft)`,12,halo);
@@ -2175,35 +2288,83 @@ function chartSvg(ap,items,rows){
   let head=L1(20,48,`${ap.id}${ap.iata?" / "+ap.iata:""}`,38,'font-weight="900"')+L1(20,76,`Apt Elev ${ap.elev||"—"}'`,17)+L1(20,98,`${Math.abs(ap.lat).toFixed(4)}°${ap.lat<0?"S":"N"}  ${Math.abs(ap.lon).toFixed(4)}°${ap.lon<0?"W":"E"}`,14)+
     L1(W-20,40,`${ap.city||""}${ap.cc?", "+ap.cc:""}`.toUpperCase(),24,'font-weight="900"',"end")+L1(W-20,66,ap.name.slice(0,52),18,"","end")+L1(W-20,94,"AIRPORT CHART",15,'font-weight="800"',"end")+`<path d="M10 110H${W-10}" stroke="#000" stroke-width="3"/>`;
   freq.forEach((f,i)=>{const x=10+(i%4)*245,y=112+Math.floor(i/4)*50;head+=`<rect x="${x}" y="${y}" width="245" height="50" fill="none" stroke="#000"/>`+L1(x+122,y+20,String(f[1]||f[0]).toUpperCase().slice(0,26),12,"","middle")+L1(x+122,y+42,f[2],19,'font-weight="800"',"middle")});
+  const mainTerms=[...new Set(of("terminal").map(i=>termName(ap,i)).filter(Boolean))].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}));
   let ry=top+H+34,table=`<path d="M10 ${top+H}H${W-10}" stroke="#000" stroke-width="3"/>`+L1(20,ry,"RUNWAY",15,'font-weight="900"')+L1(230,ry,"LENGTH",15,'font-weight="900"')+L1(480,ry,"WIDTH",15,'font-weight="900"')+L1(680,ry,"SURFACE",15,'font-weight="900"');
   for(const r of rows.slice(0,10)){ry+=28;table+=L1(20,ry,`${r.a||"?"} / ${r.b||"?"}`,16,'font-weight="700"')+L1(230,ry,r.len?`${Number(r.len).toLocaleString()} ft`:"—",16)+L1(480,ry,r.wid?`${r.wid} ft`:"—",16)+L1(680,ry,String(r.surf||"—").slice(0,24),16)}
   if(!rows.length){ry+=28;table+=L1(20,ry,"No runway table available.",15)}
+  ry+=30;table+=L1(20,ry,("Terminals: "+(mainTerms.join(" · ")||"none mapped")).slice(0,120),14,'font-weight="800"');
+  const mainH=ry+24;
+  /* written directory, so every letter and gate number can be read even when the drawing is crowded */
+  const sorted=l=>[...new Set(l.filter(Boolean))].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}));
+  const title=t=>{ry+=40;table+=`<path d="M10 ${ry-24}H${W-10}" stroke="#000"/>`+L1(20,ry,t,15,'font-weight="900"')};
+  const para=(t,bold="")=>{const words=String(t).split(" ");let line="";const out=()=>{ry+=22;table+=L1(20,ry,line,14,bold);line=""};for(const w of words){if(line&&(line+" "+w).length>118)out();line+=(line?" ":"")+w}if(line)out()};
+  title("TAXIWAYS");const twys=sorted([...twyRefs]);
+  if(!twys.length)para("No taxiway letters are mapped for this airport.");
+  twys.forEach((ref,i)=>{const col=i%4;if(!col)ry+=22;table+=L1(20+col*245,ry,ref,14,'font-weight="900"')+L1(78+col*245,ry,spoken(ref).slice(0,22),13)});
+  title("TERMINALS AND GATES");
+  const terms=of("terminal").filter(i=>i.name||i.ref).map(i=>({name:termName(ap,i),pts:i.pts.map(m),gates:[]})),loose=[];
+  for(const g of of("gate")){if(!g.ref)continue;const q=m(g.pts[0]);let best=null,bd=400;for(const t of terms)for(const p of t.pts){const d=Math.hypot(p[0]-q[0],p[1]-q[1]);if(d<bd){bd=d;best=t}}(best?best.gates:loose).push(g.ref)}
+  const byName=new Map();for(const t of terms)byName.set(t.name,[...(byName.get(t.name)||[]),...t.gates]);
+  for(const[name,g]of[...byName].sort((a,b)=>a[0].localeCompare(b[0],undefined,{numeric:true}))){para(name,'font-weight="800"');para(g.length?"Gates: "+sorted(g).join(", "):"Gates: none mapped next to this terminal.")}
+  if(loose.length){para(byName.size?"OTHER GATES":"GATES",'font-weight="800"');para(sorted(loose).join(", "))}
+  if(!byName.size&&!loose.length)para("No terminal names or gate numbers are mapped for this airport.");
+  const stands=sorted(of("parking_position").map(i=>i.ref));if(stands.length){para("PARKING STANDS",'font-weight="800"');para(stands.join(", "))}
+  title("FACILITIES");
+  for(const[kind,names]of Object.entries(found)){const named=sorted(names);para(`${FACILITY[kind][1]} (${names.length})${named.length?": "+named.slice(0,6).join(", "):""}`)}
+  if(!Object.keys(found).length)para("No tower, fire station, fuel or hangar is mapped for this airport.");
   const total=ry+66;
   table+=L1(W/2,total-30,"NOT FOR NAVIGATION · Drawn by FlighttrackingERT from OurAirports and © OpenStreetMap contributors",14,'font-weight="700"',"middle")+L1(W/2,total-10,"Data may be incomplete or out of date. Use official charts for flight.",12,"","middle");
-  return{w:W,h:total,svg:`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${total}" font-family="Arial,Helvetica,sans-serif" fill="#000"><rect width="${W}" height="${total}" fill="#fff"/><g fill="none"></g>${shapes}${labels}${head}${table}<rect x="10" y="6" width="${W-20}" height="${total-12}" fill="none" stroke="#000" stroke-width="2"/></svg>`};
+  return{w:W,h:total,main:mainH,svg:`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${total}" font-family="Arial,Helvetica,sans-serif" fill="#000"><rect width="${W}" height="${total}" fill="#fff"/><g fill="none"></g>${shapes}${labels}${head}${table}<rect x="10" y="6" width="${W-20}" height="${total-12}" fill="none" stroke="#000" stroke-width="2"/></svg>`};
 }
 let sheet=null,view=null,sheetSeq=0,sheetAbort=null;
+let sheetData=null,sheetTimer=null;
+/* "My chart": a picture the user adds for an airport, kept only on this device */
+let appSheet=null,mine=null,mineOn=false,chartDb=null;
+const openCharts=()=>chartDb||(chartDb=new Promise((ok,no)=>{const r=indexedDB.open("ertCharts",1);r.onupgradeneeded=()=>r.result.createObjectStore("charts",{keyPath:"id"});r.onsuccess=()=>ok(r.result);r.onerror=()=>{chartDb=null;no(r.error)}}));
+async function chartStore(mode,work){const db=await openCharts();return new Promise((ok,no)=>{const tx=db.transaction("charts",mode),req=work(tx.objectStore("charts"));tx.oncomplete=()=>ok(req?.result);tx.onerror=tx.onabort=()=>no(tx.error)})}
+function putSheet(){$("cvBody").innerHTML=sheet?sheet.svg:"";if(sheet)fitSheet()}
+function setMine(on){
+  mineOn=on&&!!mine;$("cvSwap").classList.toggle("hide",!mine);$("cvDrop").classList.toggle("hide",!mineOn);$("cvSwap").textContent=mineOn?"Show app chart":"Show my chart";$("cvAdd").textContent=mine?"Replace mine":"＋ Add my chart";
+  sheet=mineOn?{w:mine.w,h:mine.h,main:mine.h,zoom:1,svg:`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${mine.w} ${mine.h}"><image href="${mine.data}" width="${mine.w}" height="${mine.h}"/></svg>`}:appSheet;
+  view=null;putSheet();$("cvStat").textContent=mineOn?"Your chart (saved on this device). Pinch to zoom.":appSheet?"App chart. Zoom in for more gates and letters.":"App chart is not ready yet.";
+}
 function applyView(){const s=$("cvBody").firstElementChild;if(s&&view)s.setAttribute("viewBox",`${view.x} ${view.y} ${view.w} ${view.w*view.ratio}`)}
-function fitSheet(){const b=$("cvBody"),ratio=Math.max(.2,b.clientHeight/Math.max(1,b.clientWidth)),w=Math.max(sheet.w,sheet.h/ratio);view={x:(sheet.w-w)/2,y:0,w,ratio};applyView()}
-function zoomSheet(f,cx=.5,cy=.5){if(!view)return;const w=Math.max(120,Math.min(sheet.w*3,view.w/f)),dw=view.w-w;view.x+=dw*cx;view.y+=dw*view.ratio*cy;view.w=w;applyView()}
+/* closer zoom makes the labels finer, so more gates and letters fit */
+const labelZoom=()=>{const r=view&&sheet?sheet.w/view.w:1;return r>=5?6:r>=3.2?4:r>=2?2.5:r>=1.3?1.6:1};
+function redetail(){clearTimeout(sheetTimer);sheetTimer=setTimeout(()=>{if(!sheetData||!view)return;const z=labelZoom();if(mineOn||z===sheet.zoom)return;
+  const made=chartSvg(chartAp,sheetData.items,sheetData.rows,z);if(!made)return;sheet=appSheet={...made,zoom:z};$("cvBody").innerHTML=made.svg;applyView()},200)}
+function fitSheet(){const b=$("cvBody"),ratio=Math.max(.2,b.clientHeight/Math.max(1,b.clientWidth)),w=Math.max(sheet.w,sheet.main/ratio);view={x:(sheet.w-w)/2,y:0,w,ratio};applyView()}
+function zoomSheet(f,cx=.5,cy=.5){if(!view)return;const w=Math.max(120,Math.min(sheet.w*3,view.w/f)),dw=view.w-w;view.x+=dw*cx;view.y+=dw*view.ratio*cy;view.w=w;applyView();redetail()}
 async function showChart(ap){
-  if(!ap)return;openSheet();closeChart();const seq=++sheetSeq;sheetAbort?.abort();sheetAbort=new AbortController();sheet=null;view=null;chartAp=ap;
+  if(!ap)return;openSheet();closeChart();const seq=++sheetSeq;sheetAbort?.abort();sheetAbort=new AbortController();sheet=null;view=null;sheetData=null;appSheet=null;mine=null;mineOn=false;chartAp=ap;
+  $("cvSwap").classList.add("hide");$("cvDrop").classList.add("hide");$("cvAdd").textContent="＋ Add my chart";
+  chartStore("readonly",st=>st.get(ap.id)).then(r=>{if(seq===sheetSeq&&r){mine=r;setMine(true)}}).catch(()=>{});
   $("chartView").classList.remove("hide");$("cvBody").innerHTML="";$("cvRetry").classList.add("hide");
-  const status=t=>{if(seq===sheetSeq)$("cvStat").textContent=t};status(`${ap.iata||ap.id}: loading chart…`);
+  const status=t=>{if(seq===sheetSeq&&!mineOn)$("cvStat").textContent=t};status(`${ap.iata||ap.id}: loading chart…`);
   $("cvOfficial").innerHTML=ap.cc==="US"?'<a href="https://www.faa.gov/air_traffic/flight_info/aeronav/digital_products/dtpp/search/" target="_blank" rel="noopener">Official FAA charts ↗</a>':ap.cc==="PH"?'<a href="https://ais.caap.gov.ph/home" target="_blank" rel="noopener">Official CAAP AIS ↗</a>':"";
   let rows=[],items=[];
-  const draw_=()=>{const made=chartSvg(ap,items,rows);if(!made||seq!==sheetSeq)return false;sheet=made;$("cvBody").innerHTML=made.svg;fitSheet();return true};
+  const draw_=()=>{const made=chartSvg(ap,items,rows);if(!made||seq!==sheetSeq)return false;appSheet={...made,zoom:1};sheetData={items,rows};if(!mineOn){sheet=appSheet;putSheet()}return true};
   const quick=api("/api/runways?id="+encodeURIComponent(ap.k||ap.id)).then(j=>{rows=j.runways;if(draw_())status("Runways shown. Loading taxiways, stands and terminals…")}).catch(()=>{});
   try{items=await osmLayout(ap,sheetAbort.signal);await quick;if(seq!==sheetSeq)return;
-    status(draw_()?(items.length?"Chart ready. Pinch to zoom.":"No taxiway data is mapped for this airport; runways only."):"No chart data exists for this airport.")}
-  catch(e){await quick;if(seq!==sheetSeq)return;status(sheet?"Taxiways and terminals did not load.":"The chart did not load.");$("cvRetry").classList.remove("hide")}
+    status(draw_()?(items.length?"Chart ready. Zoom in for more gates and letters. Drag up for the full list.":"No taxiway data is mapped for this airport; runways only."):"No chart data exists for this airport.");
+    if(!items.length)return;const extra=await osmBuildings(ap,sheetAbort.signal);if(seq!==sheetSeq||!extra.length)return;
+    items=[...items,...extra];sheetData={items,rows};const z=appSheet?.zoom||1,made=chartSvg(ap,items,rows,z);if(made){appSheet={...made,zoom:z};if(!mineOn){sheet=appSheet;$("cvBody").innerHTML=made.svg;applyView()}}}
+  catch(e){await quick;if(seq!==sheetSeq)return;status(appSheet?"Taxiways and terminals did not load.":"The chart did not load.");$("cvRetry").classList.remove("hide")}
 }
 $("cvClose").onclick=()=>{sheetSeq++;sheetAbort?.abort();$("chartView").classList.add("hide")};
 $("cvRetry").onclick=()=>showChart(chartAp);$("cvIn").onclick=()=>zoomSheet(1.5);$("cvOut").onclick=()=>zoomSheet(1/1.5);
 $("cvMap").onclick=()=>{$("cvClose").click();mapChart(chartAp)};
-$("cvSave").onclick=()=>{if(!sheet)return toast("The chart is not ready yet.");
-  const img=new Image(),url=URL.createObjectURL(new Blob([sheet.svg.replace("<svg ",`<svg width="${sheet.w*2}" height="${sheet.h*2}" `)],{type:"image/svg+xml"}));
-  img.onload=()=>{const c=document.createElement("canvas");c.width=sheet.w*2;c.height=sheet.h*2;c.getContext("2d").drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(url);c.toBlob(b=>{const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download=chartAp.id+"_chart.png";a.click()},"image/png")};
+$("cvAdd").onclick=()=>$("cvFile").click();$("cvSwap").onclick=()=>setMine(!mineOn);
+$("cvDrop").onclick=async()=>{if(!confirm("Remove your chart for this airport?"))return;try{await chartStore("readwrite",st=>st.delete(chartAp.id));mine=null;setMine(false)}catch(e){toast("Could not remove it.")}};
+$("cvFile").onchange=()=>{const file=$("cvFile").files[0],id=chartAp.id,seq=sheetSeq;$("cvFile").value="";if(!file)return;const img=new Image(),url=URL.createObjectURL(file);
+  img.onload=async()=>{const q=Math.min(1,3200/Math.max(img.width,img.height)),c=document.createElement("canvas");c.width=Math.round(img.width*q);c.height=Math.round(img.height*q);const g=c.getContext("2d");g.fillStyle="#fff";g.fillRect(0,0,c.width,c.height);g.drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(url);
+    const entry={id,w:c.width,h:c.height,data:c.toDataURL("image/jpeg",.92)};
+    try{await chartStore("readwrite",st=>st.put(entry));if(seq===sheetSeq){mine=entry;setMine(true)}toast("Your chart is saved on this device.")}catch(e){toast("Could not save it: storage is full or blocked.")}};
+  img.onerror=()=>{URL.revokeObjectURL(url);toast("Please choose a picture (JPG or PNG). PDF files are not supported.")};img.src=url};
+$("cvSave").onclick=()=>{if(mineOn){const a=document.createElement("a");a.href=mine.data;a.download=chartAp.id+"_my_chart.jpg";return a.click()}const made=sheetData&&chartSvg(chartAp,sheetData.items,sheetData.rows,2.5);if(!made)return toast("The chart is not ready yet.");
+  const q=Math.min(2.6,Math.sqrt(14e6/(made.w*made.h))),W=Math.round(made.w*q),H=Math.round(made.h*q),name=chartAp.id+"_chart.png";
+  const img=new Image(),url=URL.createObjectURL(new Blob([made.svg.replace("<svg ",`<svg width="${W}" height="${H}" `)],{type:"image/svg+xml"}));
+  img.onload=()=>{const c=document.createElement("canvas");c.width=W;c.height=H;c.getContext("2d").drawImage(img,0,0,W,H);URL.revokeObjectURL(url);c.toBlob(b=>{if(!b)return toast("Could not create the picture.");const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download=name;a.click()},"image/png")};
   img.onerror=()=>toast("Could not create the picture.");img.src=url};
 {const body=$("cvBody"),touches=new Map();
  body.onpointerdown=e=>{body.setPointerCapture?.(e.pointerId);touches.set(e.pointerId,[e.clientX,e.clientY])};
